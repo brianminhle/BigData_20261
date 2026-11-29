@@ -6,6 +6,32 @@ Overlay `overlays/pc` dùng batch local; `overlays/batch-distributed` chạy bat
 với driver và hai executor pod. Xem [hướng dẫn batch phân tán](overlays/batch-distributed/README.md)
 để triển khai, nghiệm thu và rollback.
 
+`overlays/lab` dành cho cụm Hyper-V `airtraffic-lab` gồm ba node:
+
+| Node | IP nội bộ | vCPU | RAM | Trần VHDX |
+| --- | --- | ---: | ---: | ---: |
+| `airtraffic-control-01` | `10.77.10.11` | 2 | 4 GiB | 40 GiB |
+| `airtraffic-worker-data-01` | `10.77.10.21` | 4 | 6 GiB | 60 GiB |
+| `airtraffic-worker-compute-01` | `10.77.10.22` | 4 | 8 GiB | 30 GiB |
+
+`cluster/prepare-airtraffic-lab-vms.ps1` tạo đĩa Ubuntu và ISO cloud-init.
+`cluster/new-airtraffic-lab-vms.ps1` đăng ký VM với Hyper-V và tạo switch
+nội bộ. Cờ `-StartLab` yêu cầu tắt VM cũ, xuất bản sao Hyper-V của VM đó rồi
+bật ba VM mới. `cluster/airtraffic-lab-init.yaml` là cấu hình kubeadm cho
+control plane. Flannel dùng `--iface=lab0` để pod đi qua switch nội bộ.
+Sau khi API sẵn sàng, `cluster/set-airtraffic-lab-host.ps1` thiết lập thứ tự
+khởi động VM. Cờ `-EnableTailscale` dùng Tailscale Serve trên Windows để
+chuyển tiếp TCP 6443 tới control plane. Máy trong tailnet dùng kubeconfig
+`local/airtraffic-lab/cube config`. File này chứa quyền quản trị và được Git
+bỏ qua. Sau khi chép file sang máy trong cùng tailnet, kiểm tra bằng
+`kubectl --kubeconfig "cube config" get nodes`.
+
+Trước khi apply `overlays/lab`, gắn nhãn `airtraffic.io/pool=data` và
+`airtraffic.io/pool=compute` cho hai worker tương ứng, tạo thư mục PV trên
+worker data, tạo các Secret của runtime và nhập image `:local` vào containerd
+trên worker. Overlay tạm dừng hai CronJob để có thể chạy kiểm tra một lần
+trước khi bật lịch.
+
 ```text
 k8s/
 ├── cluster/       1. Chuẩn bị máy, tạo control plane, thêm worker
