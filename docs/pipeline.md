@@ -1,0 +1,137 @@
+# Pipeline OpenSky
+
+Pipeline theo dõi mật độ máy bay, chuyển động quan sát được và chất lượng bản ghi
+trong vùng mặc định 8–24°N, 102–110°E. Xem [triển khai Kubernetes](../deploy/k8s/README.md).
+
+Sơ đồ chỉnh sửa được gồm luồng dữ liệu và bố trí ba node của `airtraffic-lab`.
+[Mở sơ đồ draw.io](airtraffic-architecture.drawio).
+
+```mermaid
+flowchart LR
+    opensky["OpenSky /states/all"] --> collector["Thu thập OpenSky"]
+    collector --> snapshots["MinIO snapshots và receipts"]
+    collector --> kafka["Kafka"]
+    kafka --> bronze["Bronze"]
+    bronze --> silver["Silver"]
+    silver --> gold["Gold"]
+    silver --> batch["Spark Batch"]
+    gold --> batch
+    silver --> publisher["Công bố kết quả"]
+    gold --> publisher
+    batch --> publisher
+    publisher --> mongo["MongoDB"]
+    mongo --> api["API và dashboard"]
+```
+
+## Tên thành phần và cách chạy
+
+| Tên trên sơ đồ | Tên trong Kubernetes | Cách chạy |
+| --- | --- | --- |
+| Thu thập OpenSky | `collect-opensky-states` | CronJob mỗi 2 phút |
+| Spark Structured Streaming | `airtraffic-stream` | 1 pod, 2 luồng xử lý Spark |
+| Spark Batch | `airtraffic-recent-analytics` | 1 pod driver điều phối và 2 pod executor chạy tác vụ trên hai worker |
+| Công bố kết quả | `airtraffic-publisher` | 1 pod, 2 luồng xử lý Spark |
+| API và dashboard | `airtraffic-api` | 1 pod phục vụ API và giao diện web |
+
+`local[2]` là giá trị của tham số `--master`. Spark chạy tác vụ trên hai luồng
+trong pod của ứng dụng. Spark Structured Streaming và Công bố kết quả mỗi bên
+có một pod riêng. Với Spark Batch, driver giao tác vụ cho hai pod executor,
+mỗi worker chạy một executor.
+
+## Thu thập và phục hồi
+
+CronJob Thu thập OpenSky chạy mỗi 2 phút. Mỗi snapshot JSON được lưu và kiểm tra
+checksum trên MinIO trước khi gửi observations vào Kafka. Receipt chỉ được ghi
+sau khi toàn bộ bản ghi của snapshot đã được Kafka ACK.
+
+| Thành phần | Tên hoặc đường dẫn |
+| --- | --- |
+| Topic | `airtraffic.states.opensky.v1` |
+| Bucket | `airtraffic-states` |
+| Snapshot | `snapshots/opensky/<sha256>.json` |
+| Receipt | `published/<hash-topic>/<sha256>.json` |
+| Luồng Parquet | `s3a://airtraffic-states/stream-v1` |
+| Kết quả batch | `s3a://airtraffic-states/analytics` |
+
+Tác vụ thu thập gửi lại snapshot chưa có receipt khi khởi động và trước lần gọi API
+tiếp theo. `airtraffic-collect-states --replay-pending` chỉ xử lý phần tồn đọng.
+`--once` xử lý tồn đọng rồi lấy một snapshot mới. Với MinIO HTTP trong lab,
+truyền `--insecure`. Secrets và cấu hình kết nối có trong
+[hướng dẫn triển khai](../deploy/k8s/README.md#lần-đầu-triển-khai-trên-lab).
+
+Nếu tiến trình dừng sau ACK nhưng trước receipt, Kafka có thể nhận bản ghi lặp.
+Consumer dedup theo `observation_id`. ID gắn với thời điểm snapshot, vùng và nội
+dung hàng nguồn. Hai snapshot khác thời điểm có thể ghi nhận cùng vị trí. Receipt
+phân biệt topic nhưng không phân biệt Kafka cluster. Khi replay sang cluster mới,
+dùng bucket hoặc topic khác. Chạy một tác vụ thu thập cho mỗi bucket.
+
+Lịch định kỳ dùng OAuth. Khi Kafka hoặc backlog lỗi, tác vụ thu thập tạm ngừng gọi API.
+Pipeline chưa tự bù các snapshot đã bỏ lỡ. Tham khảo
+[API OpenSky](https://openskynetwork.github.io/opensky-api/rest.html) và
+[điều khoản sử dụng](https://opensky-network.org/about/terms-of-use).
+
+## Spark Structured Streaming
+
+| Stage | Đọc | Ghi |
+| --- | --- | --- |
+| `archive` | Kafka | Bronze giữ payload, offset và lỗi validation |
+| `dedup` | Bronze | Silver giữ observation chuẩn hóa, dedup theo ID với watermark 10 phút |
+| `windows` | Silver | Gold đếm ICAO24 duy nhất theo vùng, ô 1° × 1° và cửa sổ 5 phút |
+
+Mỗi stage có checkpoint riêng và ghi Parquet trên MinIO. Một pod Spark chạy cả ba
+query, với trigger 30 giây. Dùng Spark đọc đúng thư mục dataset để tôn trọng
+`_spark_metadata`. Khi đổi topic, broker, bbox hoặc watermark, dùng output root
+mới. `--stage all --available-now` xử lý backlog rồi thoát. Dừng stream đang dùng
+cùng output root trước khi chạy chế độ này.
+
+Event time là timestamp snapshot. `time_position` dùng để tính tuổi của vị trí.
+Giá trị thiếu hoặc sai được ghi null kèm cờ chất lượng. Gold chỉ xuất cửa sổ
+đã chốt khi event mới đẩy watermark tiến lên. Bản ghi quá muộn vẫn có thể tra từ
+Bronze hoặc snapshot. Tổng số máy bay của vùng được tính distinct riêng trên Silver
+vì một ICAO có thể xuất hiện ở nhiều ô.
+
+## Spark Batch
+
+CronJob chạy mỗi 15 phút, phân tích 24 giờ tính theo snapshot mới nhất. Driver
+Spark tạo hai executor pod. Chế độ phân tích khoảng riêng dùng
+`src/airtraffic/jobs/analyze_states.py` với `--start`, `--end` và `--output`.
+Mốc thời gian là Unix UTC, căn theo 300 giây, khoảng `[start,end)`. Mỗi run ghi
+vào một đường dẫn mới và có `_SUCCESS` ở gốc khi hoàn tất.
+
+| Dataset | Nội dung |
+| --- | --- |
+| `movement` | Vị trí theo vùng và ICAO. Từ vị trí thứ hai, tính khoảng cách Haversine và tốc độ suy ra so với điểm trước |
+| `gaps` | Khoảng giữa hai vị trí hợp lệ vượt ngưỡng, mặc định 600 giây |
+| `density` | Mật độ theo ô, so với các cửa sổ đã xuất trong một giờ trước và xếp hạng trong cửa sổ |
+| `quality` | Đếm observation theo nhãn chất lượng |
+| `quality_wide`, `quality_long` | Các dạng pivot và unpivot của chất lượng dữ liệu |
+
+Batch giữ phiên bản mới nhất khi cùng ICAO có nhiều observation với cùng
+`time_position` trong một vùng. Khoảng trống giữa hai điểm cũng có thể phản ánh
+khoảng thời gian hệ thống không thu thập. Output Parquet phân vùng theo `event_date`.
+
+## Công bố kết quả và dashboard
+
+Tác vụ Công bố kết quả đọc Silver/Gold đã commit và run batch hoàn tất gần nhất. Mỗi lần
+công bố ghi đủ dữ liệu của generation mới rồi cập nhật `publications/active`.
+Nếu lỗi trước bước cập nhật, API tiếp tục phục vụ generation cũ. Mỗi database
+có một tác vụ công bố. Dataset vượt 20.000 dòng làm publication thất bại và giữ bản trước.
+
+Dashboard làm mới overview mỗi 30 giây. API dùng tài khoản MongoDB chỉ đọc.
+
+| Endpoint | Nội dung |
+| --- | --- |
+| `GET /api/overview?hours=24` | Mật độ, chất lượng và thời điểm snapshot |
+| `GET /api/movement?icao24=040060&hours=24&limit=200&offset=0` | Vị trí và chuyển động, có phân trang |
+| `GET /api/gaps?icao24=040060&hours=24` | Khoảng trống quan sát |
+| `GET /livez`, `GET /readyz` | Tiến trình API và khả năng truy cập publication |
+
+Bộ lọc hỗ trợ `scope`, cùng `hours` hoặc cặp `start`/`end` căn theo 5 phút.
+Tham số sai trả HTTP 400, backend chưa sẵn sàng trả HTTP 503.
+
+## Vị trí code
+
+Trong `src/airtraffic/`, `ingestion/` lấy và phát dữ liệu, `processing/` kiểm
+tra và chuẩn hóa, `pipelines/` xử lý batch/stream, `storage/` quản lý lưu trữ,
+`analytics/` chứa các phép phân tích và `serving/` cung cấp API. Các CLI và
+Spark entrypoint nằm trong `jobs/`.

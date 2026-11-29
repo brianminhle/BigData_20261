@@ -1,4 +1,4 @@
-"""Create the bucket and Kafka topic for the isolated local Compose stack."""
+"""Create the bucket and Kafka topic for the OpenSky pipeline."""
 
 import os
 import time
