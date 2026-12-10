@@ -12,8 +12,9 @@ from airtraffic.pipelines.state_stream import start_stage
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--stage', choices=['archive', 'dedup', 'windows', 'all'], required=True)
+    parser.add_argument('--stage', choices=['archive', 'dedup', 'windows', 'updates', 'all', 'rebuild'], required=True)
     parser.add_argument('--output', required=True, help='Dedicated output root; never share across topics or configurations')
+    parser.add_argument('--bronze-source', help='Committed Bronze path for --stage rebuild')
     parser.add_argument('--bootstrap-servers', default=os.getenv('AIRTRAFFIC_KAFKA_BOOTSTRAP_SERVERS', 'localhost:19093'))
     parser.add_argument('--topic', default=os.getenv('AIRTRAFFIC_STATES_TOPIC', 'airtraffic.states.opensky.v1'))
     parser.add_argument('--bbox', nargs=4, type=float, default=[8, 24, 102, 110])
@@ -21,11 +22,18 @@ def main():
     parser.add_argument('--available-now', action='store_true')
     parser.add_argument('--insecure', action='store_true')
     args = parser.parse_args()
+    if args.stage == 'rebuild':
+        if not args.bronze_source:
+            parser.error('--stage rebuild requires --bronze-source and a separate --output')
+        args.bronze_source = args.bronze_source.rstrip('/')
+        args.available_now = True
+    elif args.bronze_source:
+        parser.error('--bronze-source is only supported by --stage rebuild')
     args.box = BoundingBox(*args.bbox)
     builder = (SparkSession.builder.appName(f'airtraffic-states-{args.stage}')
                .config('spark.sql.session.timeZone', 'UTC')
                .config('spark.sql.shuffle.partitions', '4'))
-    if args.output.startswith('s3a://'):
+    if args.output.startswith('s3a://') or (args.bronze_source or '').startswith('s3a://'):
         settings = {
             'endpoint': os.environ['AIRTRAFFIC_MINIO_ENDPOINT'],
             'access.key': os.environ['AIRTRAFFIC_MINIO_ACCESS_KEY'],
@@ -38,7 +46,7 @@ def main():
     spark = builder.getOrCreate()
     spark.sparkContext.setLogLevel('WARN')
     try:
-        stages = ['archive', 'dedup', 'windows'] if args.stage == 'all' else [args.stage]
+        stages = {'all': ['archive', 'dedup', 'windows'], 'rebuild': ['dedup', 'windows']}.get(args.stage, [args.stage])
         queries = []
         def stop_queries(*_):
             for query in queries:

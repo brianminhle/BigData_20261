@@ -4,6 +4,7 @@ from pyspark.sql import functions as F
 
 from airtraffic.processing.state_envelope import parse_envelope
 from airtraffic.storage.stream_contract import verify_contract
+from airtraffic.storage.stream_updates import update_sink
 
 OBSERVATION_SCHEMA = '''observation_id string, snapshot_id string, snapshot_time long,
  event_time long, event_time_basis string, collected_at double, schema_version int,
@@ -60,14 +61,17 @@ def start_stage(spark, args):
                  .option('failOnDataLoss', 'true').load())
         frame, destination = archive_frame(kafka, args.box), 'bronze'
     elif args.stage == 'dedup':
-        bronze = spark.readStream.schema(BRONZE_SCHEMA).parquet(f'{root}/bronze')
+        source = getattr(args, 'bronze_source', None) or f'{root}/bronze'
+        bronze = spark.readStream.schema(BRONZE_SCHEMA).parquet(source)
         frame, destination = normalized_frame(bronze, args.watermark), 'silver'
     else:
         schema = OBSERVATION_SCHEMA + ', event_timestamp timestamp'
         silver = spark.readStream.schema(schema).parquet(f'{root}/silver')
         frame, destination = aircraft_windows(silver, args.box, args.watermark), 'gold'
-    writer = (frame.writeStream.format('parquet').outputMode('append')
-              .option('path', f'{root}/{destination}')
-              .option('checkpointLocation', f'{root}/checkpoints/{args.stage}'))
+    writer = frame.writeStream.option('checkpointLocation', f'{root}/checkpoints/{args.stage}')
+    if args.stage == 'updates':
+        writer = writer.outputMode('update').foreachBatch(update_sink(spark, root))
+    else:
+        writer = writer.format('parquet').outputMode('append').option('path', f'{root}/{destination}')
     writer = writer.trigger(availableNow=True) if args.available_now else writer.trigger(processingTime='30 seconds')
     return writer.start()

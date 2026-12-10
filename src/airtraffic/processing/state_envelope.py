@@ -1,12 +1,10 @@
 """Validate Kafka envelopes against their original state vector row."""
 
-from dataclasses import asdict
-import hashlib
 import json
 import math
 
 from airtraffic.ingestion.opensky_api import state_events
-from airtraffic.processing.state_vectors import normalize_observation
+from airtraffic.processing.state_vectors import normalize_observation, scope_id_for
 
 
 def parse_envelope(payload, box):
@@ -24,8 +22,7 @@ def parse_envelope(payload, box):
         if not all(isinstance(source.get(key), str) and source[key] for key in ('bucket', 'key', 'sha256')):
             raise ValueError('missing source provenance')
         observation = normalize_observation(event)
-        observation['scope_id'] = hashlib.sha256(
-            json.dumps(asdict(box), sort_keys=True).encode()).hexdigest()[:16]
+        observation['scope_id'] = scope_id_for(box)
         return json.dumps(observation, allow_nan=False), None
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         return None, f'{type(error).__name__}: {error}'

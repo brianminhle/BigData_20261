@@ -99,6 +99,7 @@ class ServingStore:
         result = query_view(meta, params)
         result.update({key: meta[key] for key in ('generation', 'published_at', 'checked_at')})
         result['analytics_run'] = meta.get('analytics_run')
+        result['history_run'] = meta.get('history_run')
         return result
 
     def movement(self, params, gaps_only=False):

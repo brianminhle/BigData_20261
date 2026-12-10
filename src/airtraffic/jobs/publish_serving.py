@@ -14,6 +14,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', default='s3a://airtraffic-states/stream-v1')
     parser.add_argument('--analytics-prefix', default='s3a://airtraffic-states/analytics')
+    parser.add_argument('--history-prefix', help='Archive-derived Lambda batch runs')
     parser.add_argument('--hours', type=int, choices=range(1, 169), default=24)
     parser.add_argument('--interval-seconds', type=int, default=120)
     parser.add_argument('--once', action='store_true')
@@ -32,7 +33,7 @@ def main():
         store.ensure_indexes()
         while not stop.is_set():
             try:
-                view = serving_view(spark, args.root, args.analytics_prefix, args.hours)
+                view = serving_view(spark, args.root, args.analytics_prefix, args.hours, args.history_prefix)
                 generation = store.publish(view)
                 store.prune()
                 logging.info('Published generation=%s windows=%d cells=%d movement=%d',

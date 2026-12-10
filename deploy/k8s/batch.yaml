@@ -231,3 +231,147 @@ spec:
   startingDeadlineSeconds: 120
   successfulJobsHistoryLimit: 1
   suspend: true
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: airtraffic-history
+  namespace: airtraffic
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 900
+      backoffLimit: 0
+      template:
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - args:
+            - --master
+            - local[2]
+            - --driver-memory
+            - 768m
+            - --conf
+            - spark.jars.ivy=/tmp/ivy
+            - /app/src/airtraffic/jobs/build_history.py
+            - --source
+            - s3a://$(AIRTRAFFIC_STATES_BUCKET)/snapshots/opensky
+            - --output-prefix
+            - $(HISTORY_PREFIX)
+            - --insecure
+            command:
+            - /opt/spark/bin/spark-submit
+            env:
+            - name: AIRTRAFFIC_MINIO_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: AIRTRAFFIC_MINIO_ACCESS_KEY
+                  name: airtraffic-states-credentials
+            - name: AIRTRAFFIC_MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: AIRTRAFFIC_MINIO_SECRET_KEY
+                  name: airtraffic-states-credentials
+            envFrom:
+            - configMapRef:
+                name: airtraffic-states
+            - configMapRef:
+                name: airtraffic-serving
+            image: airtraffic-state-stream:local
+            imagePullPolicy: IfNotPresent
+            name: history
+            resources:
+              limits:
+                cpu: "1"
+                memory: 1536Mi
+              requests:
+                cpu: 250m
+                memory: 1Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+            volumeMounts:
+            - mountPath: /tmp
+              name: spark-local
+            workingDir: /tmp
+          nodeSelector:
+            airtraffic.io/pool: compute
+          restartPolicy: Never
+          securityContext:
+            fsGroup: 185
+            runAsGroup: 185
+            runAsNonRoot: true
+            runAsUser: 185
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+          - emptyDir:
+              sizeLimit: 2Gi
+            name: spark-local
+  schedule: 3,18,33,48 * * * *
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  suspend: true
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: airtraffic-freshness
+  namespace: airtraffic
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 45
+      backoffLimit: 0
+      template:
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - args:
+            - |
+              from urllib.error import HTTPError
+              from urllib.request import urlopen
+              try:
+                  with urlopen('http://airtraffic-api:18080/freshnessz', timeout=10) as response:
+                      print(response.read().decode(), flush=True)
+              except HTTPError as error:
+                  print(error.read().decode(), flush=True)
+                  raise SystemExit(1) from None
+            command:
+            - python3
+            - -c
+            image: airtraffic-serving:local
+            imagePullPolicy: IfNotPresent
+            name: check
+            resources:
+              limits:
+                cpu: 100m
+                memory: 64Mi
+              requests:
+                cpu: 20m
+                memory: 32Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+          nodeSelector:
+            airtraffic.io/pool: compute
+          restartPolicy: Never
+          securityContext:
+            runAsGroup: 10001
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile:
+              type: RuntimeDefault
+  schedule: '*/5 * * * *'
+  successfulJobsHistoryLimit: 1
+  suspend: true

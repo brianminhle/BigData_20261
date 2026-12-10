@@ -6,16 +6,7 @@ from pyspark.sql import functions as F
 from airtraffic.analytics.movement import movement_segments
 from airtraffic.analytics.density import density_statistics
 from airtraffic.analytics.quality import quality_views
-
-
-def write_text(spark, uri, content):
-    path = spark._jvm.org.apache.hadoop.fs.Path(uri)
-    filesystem = path.getFileSystem(spark._jsc.hadoopConfiguration())
-    stream = filesystem.create(path, False)
-    try:
-        stream.write(bytearray(content.encode('utf-8')))
-    finally:
-        stream.close()
+from airtraffic.storage.spark_files import write_text
 
 
 def run_analytics(spark, args):

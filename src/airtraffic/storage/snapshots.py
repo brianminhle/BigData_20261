@@ -10,6 +10,14 @@ def encode(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
+def verify_snapshot(document, key):
+    source = {"bounding_box": document["bounding_box"], "response": document["response"]}
+    digest = hashlib.sha256(encode(source)).hexdigest()
+    if document["source_sha256"] != digest or key != f"snapshots/opensky/{digest}.json":
+        raise ValueError("Snapshot checksum mismatch")
+    return document
+
+
 class SnapshotStore:
     def __init__(self, client, bucket):
         self.client = client
@@ -68,9 +76,4 @@ class SnapshotStore:
                                                "acknowledged": count})
 
     def load_verified(self, key):
-        document = self.read(key)
-        source = {"bounding_box": document["bounding_box"], "response": document["response"]}
-        digest = hashlib.sha256(encode(source)).hexdigest()
-        if document["source_sha256"] != digest or key != f"snapshots/opensky/{digest}.json":
-            raise ValueError("Snapshot checksum mismatch")
-        return document
+        return verify_snapshot(self.read(key), key)

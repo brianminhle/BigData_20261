@@ -2,12 +2,11 @@
 
 from collections import Counter, defaultdict
 from dataclasses import asdict
-import hashlib
 import json
 from pathlib import Path
 
 from airtraffic.ingestion.opensky_api import BoundingBox, state_events
-from airtraffic.processing.state_vectors import normalize_observation
+from airtraffic.processing.state_vectors import normalize_observation, scope_id_for
 
 
 def process_snapshots(store, output_dir, expected_interval=120):
@@ -29,7 +28,7 @@ def process_snapshots(store, output_dir, expected_interval=120):
             source_keys.append(item.object_name)
             box = BoundingBox(**document['bounding_box'])
             scope = json.dumps(asdict(box), sort_keys=True)
-            scope_id = hashlib.sha256(scope.encode()).hexdigest()[:16]
+            scope_id = scope_id_for(box)
             scopes[scope].add(document['response']['time'])
             counts['snapshots'] += 1
             if not document['response']['states']:

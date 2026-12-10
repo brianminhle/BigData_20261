@@ -5,10 +5,12 @@ import json
 
 
 def verify_contract(spark, args):
-    contract = json.dumps({'version': 1, 'topic': args.topic,
-                           'bootstrap_servers': args.bootstrap_servers,
-                           'bbox': asdict(args.box), 'watermark': args.watermark,
-                           'window_seconds': 300, 'cell_degrees': 1}, sort_keys=True)
+    settings = {'version': 1, 'topic': args.topic, 'bootstrap_servers': args.bootstrap_servers,
+                'bbox': asdict(args.box), 'watermark': args.watermark,
+                'window_seconds': 300, 'cell_degrees': 1}
+    if getattr(args, 'bronze_source', None):
+        settings['bronze_source'] = args.bronze_source
+    contract = json.dumps(settings, sort_keys=True)
     path = spark._jvm.org.apache.hadoop.fs.Path(args.output.rstrip('/') + '/_contract')
     filesystem = path.getFileSystem(spark._jsc.hadoopConfiguration())
     if filesystem.exists(path):

@@ -3,6 +3,9 @@
 import time
 from pyspark.sql import functions as F
 
+from airtraffic.analytics.aircraft_density import regional_windows
+from airtraffic.serving.history import merge_density
+
 
 def bounded_rows(frame, limit=20000):
     rows = frame.limit(limit + 1).collect()
@@ -11,20 +14,21 @@ def bounded_rows(frame, limit=20000):
     return [row.asDict() for row in rows]
 
 
-def build_view(silver, gold, hours=24):
+def build_view(silver, gold, hours=24, *, history=None):
     latest = silver.agg(F.max('snapshot_time')).first()[0]
+    if history is not None:
+        batch_latest = history.windows.agg(F.max('last_snapshot')).first()[0]
+        if batch_latest is not None:
+            latest = batch_latest if latest is None else max(latest, batch_latest)
     if latest is None:
         return dict(generated_at=int(time.time()), latest_snapshot=None, hours=hours, windows=[], cells=[])
     cutoff = (latest - hours * 3600) // 300 * 300
     observations = silver.where(F.col('snapshot_time') >= cutoff)
-    valid = ~F.array_contains('quality_flags', 'invalid_icao24')
-    windows = (observations.groupBy('scope_id', (F.floor(F.col('snapshot_time') / 300) * 300).cast('long').alias('window_start'))
-               .agg(F.count('*').alias('observations'),
-                    F.countDistinct(F.when(valid, F.col('icao24'))).alias('distinct_aircraft'),
-                    F.sum(F.col('has_position').cast('long')).alias('with_position'),
-                    F.sum(F.array_contains('quality_flags', 'stale_position').cast('long')).alias('stale_positions'),
-                    F.max('snapshot_time').alias('last_snapshot'))
-               .orderBy('scope_id', 'window_start'))
+    windows = regional_windows(observations)
+    cells = gold.where(F.col('window_start') >= cutoff)
+    if history is not None:
+        windows = merge_density(windows, history.windows.where(F.col('window_start') >= cutoff), history.coverage)
+        cells = merge_density(cells, history.cells.where(F.col('window_start') >= cutoff), history.coverage)
     return dict(generated_at=int(time.time()), latest_snapshot=latest, hours=hours,
-                windows=bounded_rows(windows),
-                cells=bounded_rows(gold.where(F.col('window_start') >= cutoff).orderBy('scope_id', 'window_start', 'cell_lat_min', 'cell_lon_min')))
+                windows=bounded_rows(windows.orderBy('scope_id', 'window_start')),
+                cells=bounded_rows(cells.orderBy('scope_id', 'window_start', 'cell_lat_min', 'cell_lon_min')))

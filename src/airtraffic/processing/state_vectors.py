@@ -1,5 +1,8 @@
 """Normalize observations without inventing missing source measurements."""
 
+from dataclasses import asdict
+import hashlib
+import json
 import math
 import re
 
@@ -11,6 +14,11 @@ NUMERIC_FIELDS = {
     'vertical_rate': (None, None), 'time_position': (0, None),
     'last_contact': (0, None),
 }
+
+
+def scope_id_for(box):
+    serialized = json.dumps(asdict(box), sort_keys=True).encode()
+    return hashlib.sha256(serialized).hexdigest()[:16]
 
 
 def normalize_observation(event):

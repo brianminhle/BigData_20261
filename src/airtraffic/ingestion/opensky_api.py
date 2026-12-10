@@ -73,12 +73,7 @@ class OpenSkyClient:
                               headers={} if self.anonymous else {"Authorization": f"Bearer {self._access_token()}"})
             try:
                 with urlopen(request, timeout=30) as response:
-                    result = json.load(response)
-                if (not isinstance(result, dict) or not isinstance(result.get("time"), int)
-                        or "states" not in result
-                        or not isinstance(result["states"], (list, type(None)))):
-                    raise ValueError("Unexpected OpenSky snapshot format")
-                return result
+                    return validate_snapshot(json.load(response))
             except HTTPError as error:
                 if error.code == 401 and attempt == 0 and not self.anonymous:
                     self.token = None
@@ -91,6 +86,13 @@ class OpenSkyClient:
                     raise RateLimited(max(1, retry_after)) from error
                 raise
         raise RuntimeError("OpenSky authentication failed")
+
+
+def validate_snapshot(snapshot):
+    if (not isinstance(snapshot, dict) or type(snapshot.get('time')) is not int or snapshot['time'] < 0
+            or 'states' not in snapshot or not isinstance(snapshot['states'], (list, type(None)))):
+        raise ValueError('Unexpected OpenSky snapshot format')
+    return snapshot
 
 
 def state_events(snapshot: dict, box: BoundingBox, collected_at: float):

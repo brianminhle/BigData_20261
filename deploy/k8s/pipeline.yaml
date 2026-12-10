@@ -2,6 +2,7 @@ apiVersion: v1
 data:
   AIRTRAFFIC_MONGO_DATABASE: airtraffic
   ANALYTICS_PREFIX: s3a://airtraffic-states/analytics
+  HISTORY_PREFIX: s3a://airtraffic-states/history
   SERVING_ROOT: s3a://airtraffic-states/stream-v1
 kind: ConfigMap
 metadata:
@@ -131,6 +132,8 @@ spec:
         - $(SERVING_ROOT)
         - --analytics-prefix
         - $(ANALYTICS_PREFIX)
+        - --history-prefix
+        - $(HISTORY_PREFIX)
         - --insecure
         command:
         - /opt/spark/bin/spark-submit
