@@ -16,6 +16,8 @@ flowchart LR
     silver --> gold["Gold"]
     silver --> batch["Spark Batch"]
     gold --> batch
+    snapshots --> history["Lớp lịch sử"]
+    history --> publisher
     silver --> publisher["Công bố kết quả"]
     gold --> publisher
     batch --> publisher
@@ -30,8 +32,10 @@ flowchart LR
 | Thu thập OpenSky | `collect-opensky-states` | CronJob mỗi 2 phút |
 | Spark Structured Streaming | `airtraffic-stream` | 1 pod, 2 luồng xử lý Spark |
 | Spark Batch | `airtraffic-recent-analytics` | 1 pod driver điều phối và 2 pod executor chạy tác vụ trên hai worker |
+| Lớp lịch sử | `airtraffic-history` | CronJob phút 3, 18, 33, 48, Spark `local[2]` |
 | Công bố kết quả | `airtraffic-publisher` | 1 pod, 2 luồng xử lý Spark |
 | API và dashboard | `airtraffic-api` | 1 pod phục vụ API và giao diện web |
+| Kiểm tra độ mới | `airtraffic-freshness` | CronJob mỗi 5 phút, gọi `/freshnessz` |
 
 `local[2]` là giá trị của tham số `--master`. Spark chạy tác vụ trên hai luồng
 trong pod của ứng dụng. Spark Structured Streaming và Công bố kết quả mỗi bên
@@ -110,9 +114,30 @@ Batch giữ phiên bản mới nhất khi cùng ICAO có nhiều observation v�
 `time_position` trong một vùng. Khoảng trống giữa hai điểm cũng có thể phản ánh
 khoảng thời gian hệ thống không thu thập. Output Parquet phân vùng theo `event_date`.
 
+## Lớp lịch sử
+
+Lớp lịch sử tính lại mật độ trực tiếp từ snapshot đã lưu trên MinIO, không phụ
+thuộc Kafka hay checkpoint của stream. Mỗi snapshot được kiểm tra checksum, chuẩn
+hóa như ở stream và dedup theo `observation_id`. Job chỉ phủ các cửa sổ 5 phút đã
+đóng trong 24 giờ gần nhất. Cửa sổ đầu bắt đầu trước snapshot cũ nhất và cửa sổ
+đang mở cuối cùng bị bỏ qua.
+
+Mỗi run ghi vào `s3a://airtraffic-states/history/history-<uuid>` và có `_SUCCESS`
+khi hoàn tất.
+
+| Dataset | Nội dung |
+| --- | --- |
+| `coverage` | Khoảng `[start,end)` mà run phủ cho từng vùng |
+| `windows` | Mật độ vùng theo cửa sổ, cùng schema với overview |
+| `cells` | ICAO24 duy nhất theo ô 1° × 1°, chỉ tính vị trí nằm trong vùng |
+
+Khi công bố, cửa sổ nằm trong `coverage` lấy số liệu từ lớp lịch sử. Phần sau
+`end` vẫn lấy từ stream. Cột `density_source` cho biết nguồn của từng dòng là
+`batch` hay `stream`.
+
 ## Công bố kết quả và dashboard
 
-Tác vụ Công bố kết quả đọc Silver/Gold đã commit và run batch hoàn tất gần nhất. Mỗi lần
+Tác vụ Công bố kết quả đọc Silver/Gold đã commit, run lịch sử và run batch hoàn tất gần nhất. Mỗi lần
 công bố ghi đủ dữ liệu của generation mới rồi cập nhật `publications/active`.
 Nếu lỗi trước bước cập nhật, API tiếp tục phục vụ generation cũ. Mỗi database
 có một tác vụ công bố. Dataset vượt 20.000 dòng làm publication thất bại và giữ bản trước.
@@ -125,6 +150,7 @@ Dashboard làm mới overview mỗi 30 giây. API dùng tài khoản MongoDB ch�
 | `GET /api/movement?icao24=040060&hours=24&limit=200&offset=0` | Vị trí và chuyển động, có phân trang |
 | `GET /api/gaps?icao24=040060&hours=24` | Khoảng trống quan sát |
 | `GET /livez`, `GET /readyz` | Tiến trình API và khả năng truy cập publication |
+| `GET /freshnessz` | HTTP 200 khi snapshot mới nhất chưa quá 600 giây, ngược lại HTTP 503 |
 
 Bộ lọc hỗ trợ `scope`, cùng `hours` hoặc cặp `start`/`end` căn theo 5 phút.
 Tham số sai trả HTTP 400, backend chưa sẵn sàng trả HTTP 503.

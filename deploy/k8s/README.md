@@ -8,7 +8,7 @@ Chạy từ gốc repo. Các manifest dùng cụm `airtraffic-lab` ba node.
 | `storage.yaml` | Ổ đĩa cho Kafka, MinIO và MongoDB |
 | `services.yaml` | Kafka, MinIO, MongoDB và Job tạo topic/bucket |
 | `pipeline.yaml` | Collector, streaming, publisher và dashboard |
-| `batch.yaml` | Batch định kỳ với hai Spark executor |
+| `batch.yaml` | Batch định kỳ với hai Spark executor, lớp lịch sử và kiểm tra độ mới |
 
 ## Cụm đã có Secret
 
@@ -17,12 +17,13 @@ export KUBECONFIG="$PWD/deploy/k8s/kubeconfig"
 kubectl apply -f deploy/k8s/
 ```
 
-Mỗi lần apply, hai CronJob về trạng thái tạm dừng. Khi Job tạo topic và bucket
+Mỗi lần apply, bốn CronJob về trạng thái tạm dừng. Khi Job tạo topic và bucket
 đã hoàn tất, bật lịch và mở dashboard ở `http://localhost:18081/`.
 
 ```bash
-kubectl -n airtraffic patch cronjob collect-opensky-states --type=merge -p '{"spec":{"suspend":false}}'
-kubectl -n airtraffic patch cronjob airtraffic-recent-analytics --type=merge -p '{"spec":{"suspend":false}}'
+for job in collect-opensky-states airtraffic-recent-analytics airtraffic-history airtraffic-freshness; do
+  kubectl -n airtraffic patch cronjob "$job" --type=merge -p '{"spec":{"suspend":false}}'
+done
 kubectl -n airtraffic port-forward service/airtraffic-api 18081:18080
 ```
 

@@ -13,6 +13,15 @@ Dashboard mở tại `http://localhost:18081/`. Khi cần kiểm tra Spark strea
 `kubectl -n airtraffic logs deployment/airtraffic-stream --tail=100`.
 `/readyz` trả HTTP 200 khi API đọc được publication đã hoàn tất.
 
+CronJob `airtraffic-freshness` gọi `/freshnessz` mỗi 5 phút. Job thất bại khi
+snapshot mới nhất cũ hơn 10 phút, thường do collector không gọi được OpenSky.
+Xem log của Job collector gần nhất để biết nguyên nhân.
+
+```bash
+kubectl -n airtraffic get jobs --sort-by=.metadata.creationTimestamp | tail
+kubectl -n airtraffic logs job/<tên-job-collector> --tail=30
+```
+
 ## Lưu trữ và phục hồi
 
 | PVC | Đường dẫn trên node dữ liệu | Dung lượng khai báo |

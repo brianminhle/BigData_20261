@@ -7,7 +7,7 @@ config:
 	docker compose config --quiet
 
 test: image
-	$(MAKE) test-unit test-silver
+	$(MAKE) test-unit test-silver test-history
 
 test-unit:
 	docker compose run --no-deps --rm -v "$(CURDIR)/tests:/workspace/tests:ro" --entrypoint /opt/spark/bin/spark-submit batch --master 'local[1]' tests/unit/test_configuration.py
@@ -16,6 +16,9 @@ test-unit:
 
 test-silver:
 	docker compose run --no-deps --rm -v "$(CURDIR)/tests:/workspace/tests:ro" --entrypoint /opt/spark/bin/spark-submit batch --master 'local[1]' --driver-memory 512m tests/integration/test_silver.py
+
+test-history:
+	docker compose run --no-deps --rm -v "$(CURDIR)/tests:/workspace/tests:ro" --entrypoint /opt/spark/bin/spark-submit batch --master 'local[1]' --driver-memory 512m tests/integration/test_history.py
 
 # Requires the Kafka/HDFS stack; writes isolated fixture runs to those services.
 test-streaming:
