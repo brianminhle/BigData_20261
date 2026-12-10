@@ -51,6 +51,7 @@ và etcd hoạt động. VM ngủ có thể bỏ qua lịch batch theo thời h�
 | 27/11/2026 | Kubernetes trên một VM | Ba PVC ứng dụng vẫn Bound sau khi reboot. Kafka tiếp tục tăng offset và Spark đọc tiếp từ checkpoint. |
 | 27/11/2026 | Spark batch trên một VM | So sánh `local[2]` với hai executor pod trên cùng 4.949 observation. Cả sáu bảng khớp. Job từ CronJob chạy tiếp trên 4.956 observation và API trả run mới. |
 | 29/11/2026 | Demo qua Tailscale trên cụm một VM | Job lịch chạy với hai executor. Snapshot và analytics run trên API đều cập nhật. Dashboard 24 giờ có 5.522 observation và 1.111 dòng Gold. |
+| 10/12/2026 | Cụm `airtraffic-lab` ba node, triển khai từ repo | Ba PVC Bound, Spark batch có executor trên cả hai worker. Lớp lịch sử ghi run hoàn tất và API trả cửa sổ từ cả `batch` và `stream`. `/freshnessz` báo `stale` vì collector không kết nối được OpenSky từ 08/12. |
 
 Lần đối chiếu Spark kiểm tra schema, từng dòng và số thực với sai số tuyệt đối
 và tương đối `1e-9`. Hai executor hoàn thành lần lượt 22 và 45 task. Kết quả
