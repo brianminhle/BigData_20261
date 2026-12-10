@@ -1,7 +1,7 @@
 """History batch covers only closed windows and replaces stream rows it covers."""
 from dataclasses import asdict
 import hashlib
-import json
+import os
 from pathlib import Path
 import tempfile
 
@@ -9,6 +9,7 @@ from pyspark.sql import SparkSession
 from airtraffic.ingestion.opensky_api import BoundingBox
 from airtraffic.pipelines.history_batch import run_history
 from airtraffic.serving.history import merge_density, read_history
+from airtraffic.storage.spark_files import prune_runs
 from airtraffic.storage.snapshots import encode
 
 INSIDE = ["abc123", "ABC123", "Vietnam", 100, 110, 105.1, 20.1,
@@ -61,6 +62,24 @@ try:
                                history.coverage)
         rows = sorted((row.window_start, row.distinct_aircraft, row.density_source) for row in merged.collect())
         assert rows == [(300, 2, 'batch'), (600, 2, 'batch'), (900, 7, 'stream')], rows
+
+    with tempfile.TemporaryDirectory() as workspace:
+        root = Path(workspace)
+        for index in range(4):
+            run = root / f'history-{index}'
+            run.mkdir()
+            (run / '_SUCCESS').write_text('complete\n')
+            os.utime(run / '_SUCCESS', (1000 + index, 1000 + index))
+        (root / 'history-writing').mkdir()
+        (root / 'history-writing' / 'part.parquet').write_text('x')
+        (root / 'history-abandoned').mkdir()
+        (root / 'history-abandoned' / 'part.parquet').write_text('x')
+        os.utime(root / 'history-abandoned' / 'part.parquet', (1000, 1000))
+        (root / 'manual-run').mkdir()
+        removed = prune_runs(spark, str(root), 'history-', keep=2)
+        assert sorted(Path(path).name for path in removed) == ['history-0', 'history-1', 'history-abandoned'], removed
+        assert sorted(path.name for path in root.iterdir()) == [
+            'history-2', 'history-3', 'history-writing', 'manual-run']
     print('HISTORY_BATCH_PASS')
 finally:
     spark.stop()

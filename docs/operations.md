@@ -22,6 +22,37 @@ kubectl -n airtraffic get jobs --sort-by=.metadata.creationTimestamp | tail
 kubectl -n airtraffic logs job/<tên-job-collector> --tail=30
 ```
 
+### Khi lab không gọi được OpenSky
+
+OpenSky từ chối kết nối từ IP của Cloudflare WARP. Lab Hyper-V đi ra Internet
+qua máy host, nên khi host bật WARP thì cả collector cũng không tới được OpenSky.
+Tắt WARP hoặc loại `opensky-network.org` (`194.209.200.34`) khỏi đường hầm WARP.
+
+Nếu mạng của lab vẫn không tới được OpenSky, lấy snapshot từ một máy có mạng rồi
+đưa vào outbox của lab. `capture` cần OAuth của OpenSky. `archive` kiểm tra
+từng hàng trước khi ghi và đọc lại snapshot đã lưu để xác minh checksum.
+
+```bash
+# Trên máy gọi được OpenSky, credentials dạng {"clientId": "...", "clientSecret": "..."}
+PYTHONPATH=src python3 -m airtraffic.jobs.transfer_snapshot capture \
+  --credentials-file ~/opensky.json > snapshot.json
+
+# Trên máy quản trị lab
+kubectl -n airtraffic port-forward service/minio 19000:9000 &
+AIRTRAFFIC_MINIO_ENDPOINT=localhost:19000 \
+AIRTRAFFIC_MINIO_ACCESS_KEY=<key> AIRTRAFFIC_MINIO_SECRET_KEY=<secret> \
+PYTHONPATH=src python3 -m airtraffic.jobs.transfer_snapshot archive --insecure < snapshot.json
+```
+
+Lần chạy kế tiếp của `collect-opensky-states` phát snapshot chưa có receipt vào
+Kafka trước khi gọi API. Lớp lịch sử đọc thẳng snapshot từ MinIO.
+
+### Dọn run cũ
+
+`airtraffic-recent-analytics` và `airtraffic-history` giữ 4 run hoàn tất mới
+nhất (`--keep-runs`). Run thiếu `_SUCCESS` bị xóa sau 1 giờ không có ghi mới.
+Chỉ các thư mục có tiền tố `recent-` hoặc `history-` bị xóa.
+
 ## Lưu trữ và phục hồi
 
 | PVC | Đường dẫn trên node dữ liệu | Dung lượng khai báo |
@@ -52,6 +83,8 @@ và etcd hoạt động. VM ngủ có thể bỏ qua lịch batch theo thời h�
 | 27/11/2026 | Spark batch trên một VM | So sánh `local[2]` với hai executor pod trên cùng 4.949 observation. Cả sáu bảng khớp. Job từ CronJob chạy tiếp trên 4.956 observation và API trả run mới. |
 | 29/11/2026 | Demo qua Tailscale trên cụm một VM | Job lịch chạy với hai executor. Snapshot và analytics run trên API đều cập nhật. Dashboard 24 giờ có 5.522 observation và 1.111 dòng Gold. |
 | 10/12/2026 | Cụm `airtraffic-lab` ba node, triển khai từ repo | Ba PVC Bound, Spark batch có executor trên cả hai worker. Lớp lịch sử ghi run hoàn tất và API trả cửa sổ từ cả `batch` và `stream`. `/freshnessz` báo `stale` vì collector không kết nối được OpenSky từ 08/12. |
+| 10/12/2026 | Dọn run cũ trên cụm ba node | Lần chạy đầu xóa 193 run lịch sử và 685 run analytics, mỗi loại giữ 4 run. Dung lượng hai thư mục giảm từ khoảng 395 MB xuống 1,5 MB. |
+| 10/12/2026 | Phân tích bổ sung trên dữ liệu 29/11–06/12 | Job hoàn tất trong 4 phút 48 giây trên 12.742 vị trí, 18 ô và 31 cạnh chuyển ô. Join có bucket dùng 1 shuffle thay vì 4. Dự báo mật độ có RMSE 1,48, thấp hơn baseline giữ nguyên 1,57, trên 421 dòng kiểm tra. |
 
 Lần đối chiếu Spark kiểm tra schema, từng dòng và số thực với sai số tuyệt đối
 và tương đối `1e-9`. Hai executor hoàn thành lần lượt 22 và 45 task. Kết quả

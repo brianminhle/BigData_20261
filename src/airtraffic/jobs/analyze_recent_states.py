@@ -9,6 +9,7 @@ from pyspark.sql import functions as F
 
 from airtraffic.analytics.config import parse_args
 from airtraffic.pipelines.analytics_batch import run_analytics
+from airtraffic.storage.spark_files import prune_runs
 from airtraffic.storage.spark_session import lake_session
 
 
@@ -18,8 +19,11 @@ def main():
     parser.add_argument('--output-prefix', default='s3a://airtraffic-states/analytics')
     parser.add_argument('--hours', type=int, choices=range(1,169), default=24)
     parser.add_argument('--interval-seconds', type=int, default=0, help='0 runs once')
+    parser.add_argument('--keep-runs', type=int, default=4, help='Completed recent runs to keep')
     parser.add_argument('--insecure', action='store_true')
     options = parser.parse_args()
+    if options.keep_runs < 1:
+        parser.error('--keep-runs must be at least 1')
     if options.interval_seconds != 0 and options.interval_seconds < 300:
         parser.error('Use 0 or an interval of at least 300 seconds')
     stop = Event()
@@ -41,6 +45,11 @@ def main():
                     run_analytics(spark,parse_args(arguments))
                     previous = signature
                     logging.warning('Recent analytics complete latest_snapshot=%s observations=%s', *signature)
+                    try:
+                        removed = prune_runs(spark, options.output_prefix, 'recent-', options.keep_runs)
+                        logging.warning('Pruned %d old recent runs', len(removed))
+                    except Exception as error:
+                        logging.error('Pruning recent runs failed (%s)', type(error).__name__)
             except Exception as error:
                 logging.error('Recent analytics failed (%s)',type(error).__name__)
                 if not options.interval_seconds:

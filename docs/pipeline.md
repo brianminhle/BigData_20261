@@ -114,6 +114,21 @@ Batch giữ phiên bản mới nhất khi cùng ICAO có nhiều observation v�
 `time_position` trong một vùng. Khoảng trống giữa hai điểm cũng có thể phản ánh
 khoảng thời gian hệ thống không thu thập. Output Parquet phân vùng theo `event_date`.
 
+### Phân tích bổ sung
+
+`src/airtraffic/jobs/analyze_milestone.py` chạy trên một khoảng Silver/Gold cố
+định, cùng tham số `--root`, `--output`, `--start`, `--end` như Spark Batch.
+
+| Output | Nội dung |
+| --- | --- |
+| `cell_speeds` | Tốc độ trung bình theo ô, pandas UDF trọng số theo thời gian, bỏ đoạn gap và tốc độ bất thường |
+| `cell_graph` | Đồ thị chuyển ô của máy bay, PageRank và bậc bằng GraphFrames |
+| `bucketed_*`, `enriched_transitions` | Join chuyển ô với mật độ, so sánh bảng có và không bucket |
+| `density_predictions`, `density_model` | Hồi quy tuyến tính dự báo mật độ cửa sổ kế tiếp, so với baseline giữ nguyên |
+| `report.json` | Số liệu, kế hoạch join và RMSE của mô hình so với baseline |
+
+Image `airtraffic-state-stream` kèm GraphFrames 0.12.3, pandas và pyarrow cho job này.
+
 ## Lớp lịch sử
 
 Lớp lịch sử tính lại mật độ trực tiếp từ snapshot đã lưu trên MinIO, không phụ

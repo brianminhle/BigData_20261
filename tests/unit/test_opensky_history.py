@@ -60,6 +60,44 @@ class HistoryDecodeTests(unittest.TestCase):
             decode_snapshot("s3a://bucket/snapshots/opensky/other.json", content)
 
 
+class MemoryStore:
+    def __init__(self):
+        self.objects = {}
+
+    def save(self, snapshot, box, collected_at):
+        source = {"bounding_box": asdict(box), "response": snapshot}
+        digest = hashlib.sha256(encode(source)).hexdigest()
+        key = f"snapshots/opensky/{digest}.json"
+        self.objects[key] = {"schema_version": 1, "source_sha256": digest, "collected_at": collected_at, **source}
+        return key
+
+    def load_verified(self, key):
+        from airtraffic.storage.snapshots import verify_snapshot
+        return verify_snapshot(self.objects[key], key)
+
+
+class TransferTests(unittest.TestCase):
+    def document(self, **changes):
+        return {"response": {"time": 120, "states": [INSIDE]}, "bounding_box": asdict(BoundingBox()),
+                "collected_at": 125.5, **changes}
+
+    def test_archive_stores_verified_snapshot(self):
+        from airtraffic.jobs.transfer_snapshot import archive
+        store = MemoryStore()
+        result = archive(store, self.document())
+        self.assertEqual(result["snapshot_time"], 120)
+        self.assertIn(result["snapshot"], store.objects)
+
+    def test_archive_rejects_invalid_documents(self):
+        from airtraffic.jobs.transfer_snapshot import archive
+        bad_documents = (self.document(collected_at=0), self.document(collected_at="now"),
+                         self.document(response={"time": 120, "states": [["short"]]}),
+                         {"response": {"time": 120, "states": []}})
+        for document in bad_documents:
+            with self.subTest(document=document), self.assertRaises(ValueError):
+                archive(MemoryStore(), document)
+
+
 class FreshnessTests(unittest.TestCase):
     def check(self, latest):
         with tempfile.TemporaryDirectory() as directory:

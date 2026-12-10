@@ -6,6 +6,15 @@ RUN printf 'print("Connectors resolved")\n' > /tmp/resolve.py \
        --conf spark.jars.ivySettings=/opt/spark/ivysettings.xml \
        --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.7,org.apache.hadoop:hadoop-aws:3.3.4 /tmp/resolve.py \
     && cp /opt/spark/ivy/jars/*.jar /opt/spark/jars/ && rm /tmp/resolve.py
+# Supplementary analyses: pandas UDFs, Spark ML and GraphFrames PageRank.
+RUN printf 'print("GraphFrames resolved")\n' > /tmp/resolve.py \
+    && /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/graphframes-ivy \
+       --conf spark.jars.ivySettings=/opt/spark/ivysettings.xml \
+       --packages io.graphframes:graphframes-spark3_2.12:0.12.3 /tmp/resolve.py \
+    && ls /tmp/graphframes-ivy/jars \
+    && cp /tmp/graphframes-ivy/jars/io.graphframes_*.jar /opt/spark/jars/ \
+    && rm -rf /tmp/resolve.py /tmp/graphframes-ivy \
+    && pip3 install --no-cache-dir pandas==2.2.3 pyarrow==17.0.0 graphframes-py==0.12.3
 WORKDIR /app
 COPY pyproject.toml setup.cfg /app/
 COPY src /app/src
