@@ -1,21 +1,35 @@
 # Triển khai OpenSky trên Kubernetes
 
-Chạy từ gốc repo. Các manifest dùng cụm `airtraffic-lab` ba node.
+Chạy từ gốc repo. Các manifest dùng cụm `airtraffic-lab` bốn node:
+một control-plane và ba worker `data-01`, `data-02`, `compute-01`.
 
-| File | Nội dung |
+Manifest được nhóm theo thành phần. Kafka và MinIO có `services.yaml` cho cả
+Service thường và headless, `storage.yaml` cho các PV của từng cụm.
+Khi thêm file, cập nhật `kustomization.yaml` tương ứng.
+
+| Thư mục | Nội dung |
 | --- | --- |
-| `init.yaml` | Namespace và StorageClass |
-| `storage.yaml` | Ổ đĩa cho Kafka, MinIO và MongoDB |
-| `services.yaml` | Kafka, MinIO, MongoDB và Job tạo topic/bucket |
-| `pipeline.yaml` | Collector, streaming, publisher và dashboard |
-| `batch.yaml` | Batch định kỳ với hai Spark executor, lớp lịch sử và kiểm tra độ mới |
-| `monitoring/headlamp.yaml` | Giao diện Headlamp để theo dõi cụm, apply riêng |
+| `cluster/` | Namespace và StorageClass |
+| `kafka/` | StatefulSet, hai Service, ba PV và Job tạo topic |
+| `minio/` | StatefulSet, hai Service, sáu PV và Job tạo bucket |
+| `mongodb/` | StatefulSet, Service, PV và ConfigMap khởi tạo |
+| `pipeline/` | Cấu hình chung, collector, streaming, publisher, API và kiểm tra độ mới |
+| `spark-batch/` | Tài khoản, phân quyền, cấu hình Spark và hai CronJob phân tích, lịch sử |
+| `headlamp/` | Giao diện theo dõi cụm, triển khai riêng |
+
+Dùng `kubectl kustomize deploy/k8s/` để xem manifest trước khi triển khai.
+Sau khi chọn kubeconfig, dùng `kubectl apply -f deploy/k8s/kafka/services.yaml`
+để cập nhật cả hai Service của Kafka.
+
+Khi nâng cấp từ cấu trúc cũ, chạy `make runtime-build` và nạp lại các image
+`:local` trên worker trước khi apply. Các manifest Spark dùng đường dẫn mới
+trong `jobs/`. Image `states` giữ tên module cũ cho Job khởi tạo đã tồn tại.
 
 ## Cụm đã có Secret
 
 ```bash
 export KUBECONFIG="$PWD/deploy/k8s/kubeconfig"
-kubectl apply -f deploy/k8s/
+kubectl apply -k deploy/k8s/
 ```
 
 Mỗi lần apply, bốn CronJob về trạng thái tạm dừng. Khi Job tạo topic và bucket
@@ -30,16 +44,18 @@ kubectl -n airtraffic port-forward service/airtraffic-api 18081:18080
 
 ## Lần đầu triển khai trên lab
 
-Trên cụm Kubernetes đã dựng, tạo các thư mục PV trong `storage.yaml` trên
-`airtraffic-worker-data-01`. Chạy `make runtime-build` rồi nạp ba image
+Tạo các thư mục theo `spec.local.path` trong các file `storage.yaml` của
+`kafka/`, `minio/` và `mongodb/`, mỗi thư mục trên node ghi ở `nodeAffinity` của PV đó.
+Thư mục của Kafka thuộc UID/GID 1000, của MinIO thuộc 1001. Chạy `make runtime-build` rồi nạp ba image
 `:local` vào containerd trên các worker. Đặt kubeconfig cùng các file Secret
 trong vùng được Git bỏ qua.
 
 ```bash
 export KUBECONFIG="$PWD/deploy/k8s/kubeconfig"
 kubectl label node airtraffic-worker-data-01 airtraffic.io/pool=data --overwrite
+kubectl label node airtraffic-worker-data-02 airtraffic.io/pool=data --overwrite
 kubectl label node airtraffic-worker-compute-01 airtraffic.io/pool=compute --overwrite
-kubectl apply -f deploy/k8s/init.yaml
+kubectl apply -f deploy/k8s/cluster/
 mkdir -p deploy/k8s/local
 ```
 
@@ -68,11 +84,11 @@ Sau khi tạo Secret, chạy các lệnh ở mục trên.
 
 ## Theo dõi cụm bằng Headlamp
 
-`kubectl apply -f deploy/k8s/` không đọc thư mục con, nên Headlamp được apply riêng.
+Danh sách triển khai chính không bao gồm Headlamp. Chỉ triển khai riêng khi cần.
 Token đăng nhập có quyền `cluster-admin` và hết hạn sau 8 giờ, không chia sẻ token.
 
 ```bash
-kubectl apply -f deploy/k8s/monitoring/headlamp.yaml
+kubectl apply -k deploy/k8s/headlamp/
 kubectl -n headlamp create token headlamp-login-admin --duration=8h
 kubectl -n headlamp port-forward service/headlamp 4466:80
 ```

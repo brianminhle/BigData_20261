@@ -8,9 +8,9 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
-from airtraffic.ingestion.opensky_api import BoundingBox, OpenSkyClient, RateLimited, state_events
-from airtraffic.ingestion.state_kafka import publish_states
-from airtraffic.jobs.collect_states import collect_loop, parse_args
+from airtraffic.ingestion.opensky import BoundingBox, OpenSkyClient, RateLimited, state_events
+from airtraffic.ingestion.collector import publish_states
+from airtraffic.jobs.collect import collect_loop, parse_args
 
 
 class Response(io.BytesIO):
@@ -57,7 +57,7 @@ class OpenSkyStateTests(unittest.TestCase):
     def test_oauth_token_is_cached_until_expiration(self):
         token = Response(b'{"access_token":"token","expires_in":1800}')
         snapshot = b'{"time":120,"states":[]}'
-        with patch("airtraffic.ingestion.opensky_api.urlopen", side_effect=[token, Response(snapshot), Response(snapshot)]) as fetch:
+        with patch("airtraffic.ingestion.opensky.urlopen", side_effect=[token, Response(snapshot), Response(snapshot)]) as fetch:
             client = OpenSkyClient("id", "secret")
             self.assertEqual(client.snapshot(self.box)["time"], 120)
             self.assertEqual(client.snapshot(self.box)["time"], 120)
@@ -69,7 +69,7 @@ class OpenSkyStateTests(unittest.TestCase):
     def test_429_respects_retry_header(self):
         error = HTTPError("https://opensky-network.org", 429, "limited",
                           {"X-Rate-Limit-Retry-After-Seconds": "720"}, None)
-        with patch("airtraffic.ingestion.opensky_api.urlopen", side_effect=[
+        with patch("airtraffic.ingestion.opensky.urlopen", side_effect=[
             Response(b'{"access_token":"token"}'), error]):
             with self.assertRaises(RateLimited) as raised:
                 OpenSkyClient("id", "secret").snapshot(self.box)
@@ -81,7 +81,7 @@ class OpenSkyStateTests(unittest.TestCase):
         producer = Mock()
         stop = Mock()
         stop.is_set.side_effect = [False, False, True]
-        with patch("airtraffic.jobs.collect_states.time.monotonic", return_value=10):
+        with patch("airtraffic.jobs.collect.time.monotonic", return_value=10):
             self.assertEqual(collect_loop(client, producer, self.box, "fixture.states", 120, stop, Mock(pending=Mock(return_value=[]))), 0)
         self.assertEqual(stop.wait.call_args_list[0].args, (720,))
         self.assertEqual(client.snapshot.call_count, 2)

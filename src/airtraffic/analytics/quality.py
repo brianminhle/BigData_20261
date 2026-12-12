@@ -2,9 +2,11 @@
 
 from pyspark.sql import functions as F
 
+from airtraffic.analytics.density import window_start
+
 
 def quality_views(silver):
-    base = silver.withColumn('window_start', (F.floor(F.col('snapshot_time') / 300) * 300).cast('long'))
+    base = silver.withColumn('window_start', window_start(F.col('snapshot_time')))
     status = (F.when(F.array_contains('quality_flags', 'invalid_icao24'), 'invalid_identity')
               .when(~F.col('has_position'), 'missing_position')
               .when(F.array_contains('quality_flags', 'stale_position'), 'stale_position')

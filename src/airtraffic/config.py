@@ -1,18 +1,38 @@
-"""Runtime defaults for the current local HDFS deployment."""
+"""Shared defaults for OpenSky jobs."""
 
-import os
+import math
+from dataclasses import dataclass
+
+STREAM_ROOT = "s3a://airtraffic-states/stream-v1"
+ANALYTICS_ROOT = "s3a://airtraffic-states/analytics"
+WINDOW_SECONDS = 300
 
 
-KAFKA_BOOTSTRAP_SERVERS = os.getenv("AIRTRAFFIC_KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
-RAW_TOPIC = os.getenv("AIRTRAFFIC_RAW_TOPIC", "airtraffic.raw.replay.v1")
-RAW_ARCHIVE = os.getenv(
-    "AIRTRAFFIC_RAW_ARCHIVE", "hdfs://namenode:9000/airtraffic/bronze/raw-adsb-v1"
-)
-RAW_CHECKPOINT = os.getenv(
-    "AIRTRAFFIC_RAW_CHECKPOINT",
-    "hdfs://namenode:9000/airtraffic/checkpoints/archive-raw-adsb-v1",
-)
-STREAMING_ROOT = os.getenv(
-    "AIRTRAFFIC_STREAMING_ROOT", "hdfs://namenode:9000/airtraffic/streaming"
-)
-RAW_AVRO = os.getenv("AIRTRAFFIC_RAW_AVRO", "/workspace/data/raw/raw20150421_sample.avro")
+@dataclass(frozen=True)
+class AnalyticsRun:
+    root: str
+    output: str
+    start: int
+    end: int
+    gap_seconds: int = 600
+    max_speed_mps: float = 400
+    baseline_seconds: int = 3600
+    shuffle_partitions: int = 4
+    insecure: bool = False
+
+    def __post_init__(self):
+        if self.start < 0 or self.end <= self.start or self.start % WINDOW_SECONDS or self.end % WINDOW_SECONDS:
+            raise ValueError("start/end must form a positive range aligned to 5 minutes")
+        if min(self.gap_seconds, self.baseline_seconds, self.shuffle_partitions) <= 0:
+            raise ValueError("Thresholds and partition count must be positive")
+        if not math.isfinite(self.max_speed_mps) or self.max_speed_mps <= 0:
+            raise ValueError("max-speed-mps must be finite and positive")
+
+
+def recent_run(options, latest, output):
+    # Khoảng [start, end) phải chứa cả snapshot nằm đúng đầu cửa sổ.
+    end = (latest // WINDOW_SECONDS + 1) * WINDOW_SECONDS
+    return AnalyticsRun(
+        root=options.root, output=output, start=max(0, end - options.hours * 3600),
+        end=end, insecure=options.insecure,
+    )

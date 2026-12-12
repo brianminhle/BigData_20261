@@ -8,11 +8,11 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from test_opensky_outbox import MemoryObjects
-from airtraffic.ingestion.opensky_api import BoundingBox, state_events
-from airtraffic.jobs.collect_states import parse_args
-from airtraffic.pipelines.state_batch import process_snapshots
-from airtraffic.processing.state_vectors import normalize_observation
-from airtraffic.storage.snapshots import SnapshotStore
+from airtraffic.ingestion.opensky import BoundingBox, state_events
+from airtraffic.jobs.collect import parse_args
+from scripts.process_states import process_snapshots
+from airtraffic.processing.states import normalize_observation
+from airtraffic.storage.minio import SnapshotStore
 
 
 class StateQualityTests(unittest.TestCase):

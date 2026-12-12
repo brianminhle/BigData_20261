@@ -47,7 +47,7 @@
                 <mxCell id="collector" parent="1" value="&lt;b style=&quot;font-size:17px;color:#172A43&quot;&gt;Thu thập OpenSky&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;CronJob mỗi 2 phút · OAuth&lt;br&gt;Lưu snapshot trước khi gửi Kafka&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=14;fontColor=#172A43;fillColor=#EDF7F8;strokeColor=#92BBC2;strokeWidth=1.4;">
                     <mxGeometry x="290" y="219" width="247" height="92" as="geometry" />
                 </mxCell>
-                <mxCell id="kafka" parent="1" value="&lt;b style=&quot;font-size:17px;color:#172A43&quot;&gt;Kafka&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;airtraffic.states.opensky.v1&lt;br&gt;3 phân vùng · replication factor 1&lt;br&gt;Cổng 9092 · lưu 7 ngày&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=14;fontColor=#172A43;fillColor=#EDF7F8;strokeColor=#92BBC2;strokeWidth=1.4;">
+                <mxCell id="kafka" parent="1" value="&lt;b style=&quot;font-size:17px;color:#172A43&quot;&gt;Kafka&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;airtraffic.states.opensky.v1&lt;br&gt;3 phân vùng · replication factor 3&lt;br&gt;Cổng 9092 · lưu 7 ngày&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=14;fontColor=#172A43;fillColor=#EDF7F8;strokeColor=#92BBC2;strokeWidth=1.4;">
                     <mxGeometry x="615" y="219" width="238" height="92" as="geometry" />
                 </mxCell>
                 <mxCell id="bronze" parent="1" value="&lt;b style=&quot;font-size:17px;color:#172A43&quot;&gt;Bronze&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;Bản ghi gốc, offset&lt;br&gt;và lỗi kiểm tra&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=14;fontColor=#172A43;fillColor=#EEF4FF;strokeColor=#A1B7E1;strokeWidth=1.4;">
@@ -158,7 +158,7 @@
             </root>
         </mxGraphModel>
     </diagram>
-    <diagram id="lab-topology" name="Cụm Kubernetes ba node">
+    <diagram id="lab-topology" name="Cụm Kubernetes bốn node">
         <mxGraphModel dx="1680" dy="1010" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1680" pageHeight="1010" math="0" shadow="0">
             <root>
                 <mxCell id="0" />
@@ -203,7 +203,7 @@
                     <mxGeometry x="59" y="424" width="1555" height="28" as="geometry" />
                 </mxCell>
                 <mxCell id="control" parent="1" value="" vertex="1" style="rounded=1;arcSize=13;absoluteArcSize=1;html=1;fillColor=#F1F5FE;strokeColor=#C4D2ED;" connectable="0">
-                    <mxGeometry x="63" y="470" width="465" height="339" as="geometry" />
+                    <mxGeometry x="63" y="470" width="465" height="172" as="geometry" />
                 </mxCell>
                 <mxCell id="control-title" parent="1" value="Control plane" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=18;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
                     <mxGeometry x="82" y="479" width="427" height="30" as="geometry" />
@@ -211,8 +211,14 @@
                 <mxCell id="data-worker" parent="1" value="" vertex="1" style="rounded=1;arcSize=13;absoluteArcSize=1;html=1;fillColor=#F0F8F8;strokeColor=#BDDADE;" connectable="0">
                     <mxGeometry x="566" y="470" width="487" height="339" as="geometry" />
                 </mxCell>
-                <mxCell id="data-worker-title" parent="1" value="Worker dữ liệu" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=18;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
+                <mxCell id="data2-worker" parent="1" value="" vertex="1" style="rounded=1;arcSize=13;absoluteArcSize=1;html=1;fillColor=#F0F8F8;strokeColor=#BDDADE;" connectable="0">
+                    <mxGeometry x="63" y="650" width="465" height="159" as="geometry" />
+                </mxCell>
+                <mxCell id="data-worker-title" parent="1" value="Worker dữ liệu 1" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=18;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
                     <mxGeometry x="585" y="479" width="449" height="30" as="geometry" />
+                </mxCell>
+                <mxCell id="data2-worker-title" parent="1" value="Worker dữ liệu 2" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=18;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
+                    <mxGeometry x="82" y="656" width="427" height="30" as="geometry" />
                 </mxCell>
                 <mxCell id="compute-worker" parent="1" value="" vertex="1" style="rounded=1;arcSize=13;absoluteArcSize=1;html=1;fillColor=#F5F2FB;strokeColor=#D6CAEC;" connectable="0">
                     <mxGeometry x="1090" y="470" width="524" height="339" as="geometry" />
@@ -223,14 +229,20 @@
                 <mxCell id="control-name" parent="1" value="airtraffic-control-01 · 10.77.10.11" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=15;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
                     <mxGeometry x="83" y="511" width="425" height="26" as="geometry" />
                 </mxCell>
-                <mxCell id="control-resources" parent="1" value="2 vCPU · RAM 4 GiB · VHDX 40 GiB" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=14;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
+                <mxCell id="control-resources" parent="1" value="2 vCPU · RAM 3 GiB · VHDX 40 GiB" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=14;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
                     <mxGeometry x="83" y="538" width="425" height="22" as="geometry" />
                 </mxCell>
                 <mxCell id="data-name" parent="1" value="airtraffic-worker-data-01 · 10.77.10.21" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=15;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
                     <mxGeometry x="586" y="511" width="445" height="26" as="geometry" />
                 </mxCell>
-                <mxCell id="data-resources" parent="1" value="4 vCPU · RAM 6 GiB · VHDX 60 GiB" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=14;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
+                <mxCell id="data2-name" parent="1" value="airtraffic-worker-data-02 · 10.77.10.23" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=15;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
+                    <mxGeometry x="83" y="686" width="425" height="26" as="geometry" />
+                </mxCell>
+                <mxCell id="data-resources" parent="1" value="4 vCPU · RAM 4 GiB · VHDX 60 GiB" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=14;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
                     <mxGeometry x="586" y="538" width="445" height="22" as="geometry" />
+                </mxCell>
+                <mxCell id="data2-resources" parent="1" value="4 vCPU · RAM 4 GiB · VHDX 60 GiB" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=14;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
+                    <mxGeometry x="83" y="711" width="425" height="22" as="geometry" />
                 </mxCell>
                 <mxCell id="compute-name" parent="1" value="airtraffic-worker-compute-01 · 10.77.10.22" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=15;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
                     <mxGeometry x="1110" y="511" width="480" height="26" as="geometry" />
@@ -239,19 +251,28 @@
                     <mxGeometry x="1110" y="538" width="480" height="22" as="geometry" />
                 </mxCell>
                 <mxCell id="control-api" parent="1" value="&lt;b style=&quot;font-size:17px;color:#172A43&quot;&gt;API server · etcd&lt;/b&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=14;fontColor=#172A43;fillColor=#EEF4FF;strokeColor=#A1B7E1;strokeWidth=1.4;">
-                    <mxGeometry x="84" y="577" width="423" height="56" as="geometry" />
+                    <mxGeometry x="84" y="575" width="205" height="56" as="geometry" />
                 </mxCell>
                 <mxCell id="control-scheduler" parent="1" value="&lt;b style=&quot;font-size:17px;color:#172A43&quot;&gt;Scheduler · controller manager&lt;/b&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=14;fontColor=#172A43;fillColor=#EEF4FF;strokeColor=#A1B7E1;strokeWidth=1.4;">
-                    <mxGeometry x="84" y="648" width="423" height="67" as="geometry" />
+                    <mxGeometry x="302" y="575" width="205" height="56" as="geometry" />
                 </mxCell>
-                <mxCell id="control-note" parent="1" value="Dành cho các thành phần điều phối Kubernetes" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=14;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
-                    <mxGeometry x="84" y="736" width="423" height="37" as="geometry" />
-                </mxCell>
-                <mxCell id="data-kafka" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;Kafka&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;PV 10 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
+                <mxCell id="data-kafka" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;kafka-0&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;PV 10 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
                     <mxGeometry x="586" y="577" width="139" height="56" as="geometry" />
                 </mxCell>
-                <mxCell id="data-minio" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;MinIO&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;PV 20 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
+                <mxCell id="compute-kafka" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;kafka-2&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;PV 10 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
+                    <mxGeometry x="1110" y="751" width="229" height="50" as="geometry" />
+                </mxCell>
+                <mxCell id="data2-kafka" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;kafka-1&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;PV 10 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
+                    <mxGeometry x="84" y="740" width="205" height="56" as="geometry" />
+                </mxCell>
+                <mxCell id="data-minio" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;minio-0&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;2 PV × 10 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
                     <mxGeometry x="740" y="577" width="139" height="56" as="geometry" />
+                </mxCell>
+                <mxCell id="compute-minio" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;minio-2&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;2 PV × 10 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
+                    <mxGeometry x="1359" y="751" width="235" height="50" as="geometry" />
+                </mxCell>
+                <mxCell id="data2-minio" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;minio-1&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;2 PV × 10 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
+                    <mxGeometry x="302" y="740" width="205" height="56" as="geometry" />
                 </mxCell>
                 <mxCell id="data-mongo" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;MongoDB&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;PV 10 GiB&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#E7F5F6;strokeColor=#86B5BE;strokeWidth=1.4;">
                     <mxGeometry x="894" y="577" width="139" height="56" as="geometry" />
@@ -280,9 +301,6 @@
                 <mxCell id="compute-executor" parent="1" value="&lt;b style=&quot;font-size:15px;color:#172A43&quot;&gt;Spark Batch · Executor&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;color:#3E536A&quot;&gt;1 pod chạy tác vụ Spark&lt;/span&gt;" vertex="1" style="rounded=1;arcSize=12;absoluteArcSize=1;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=13;spacingRight=13;fontFamily=Arial;fontSize=13;fontColor=#172A43;fillColor=#F2EDFB;strokeColor=#B4A3D4;strokeWidth=1.4;">
                     <mxGeometry x="1359" y="692" width="235" height="53" as="geometry" />
                 </mxCell>
-                <mxCell id="compute-note" parent="1" value="1 executor trên mỗi worker&lt;br&gt;Kubernetes tách hai executor theo hostname" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=14;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
-                    <mxGeometry x="1110" y="752" width="484" height="42" as="geometry" />
-                </mxCell>
                 <mxCell id="driver-to-data-exec" parent="1" edge="1" value="" source="spark-driver" target="data-executor" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;endArrow=block;endFill=1;strokeColor=#6A4C9A;strokeWidth=2.2;fontFamily=Arial;fontSize=12;fontColor=#3E536A;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
                     <mxGeometry relative="1" as="geometry" />
                 </mxCell>
@@ -295,10 +313,10 @@
                 <mxCell id="deployment-band-title" parent="1" value="Manifest triển khai trong deploy/k8s/" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=18;fontColor=#172A43;fontStyle=1;spacing=0;" connectable="0">
                     <mxGeometry x="59" y="882" width="1562" height="30" as="geometry" />
                 </mxCell>
-                <mxCell id="deployment-files" parent="1" value="init.yaml · storage.yaml · services.yaml · pipeline.yaml · batch.yaml" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=15;fontColor=#3E536A;fontStyle=0;spacing=0;" connectable="0">
+                <mxCell id="deployment-files" parent="1" value="kustomization.yaml · cluster/ · kafka/ · minio/ · mongodb/ · pipeline/ · spark-batch/ · headlamp/" vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=15;fontColor=#3E536A;fontStyle=0;spacing=0;" connectable="0">
                     <mxGeometry x="60" y="914" width="1540" height="29" as="geometry" />
                 </mxCell>
-                <mxCell id="host-scope" parent="1" value="Ba VM cùng chạy trên một PC Hyper-V. Dữ liệu của các local PV nằm trên đĩa của worker dữ liệu." vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=13;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
+                <mxCell id="host-scope" parent="1" value="Bốn VM cùng chạy trên một PC Hyper-V. Kafka (RF 3) và MinIO (EC:3) có một pod trên mỗi worker, MongoDB có một bản. Hai executor Spark nằm trên hai worker khác nhau." vertex="1" style="text;html=1;align=left;verticalAlign=middle;whiteSpace=wrap;strokeColor=none;fillColor=none;fontFamily=Arial;fontSize=13;fontColor=#4E647B;fontStyle=0;spacing=0;" connectable="0">
                     <mxGeometry x="42" y="981" width="1596" height="24" as="geometry" />
                 </mxCell>
             </root>

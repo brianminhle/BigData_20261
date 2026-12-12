@@ -1,0 +1,77 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-kafka-0
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: data-kafka-0
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/kafka-0
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-data-01
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-kafka-1
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: data-kafka-1
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/kafka-1
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-data-02
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-kafka-2
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: data-kafka-2
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/kafka-2
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-compute-01
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem

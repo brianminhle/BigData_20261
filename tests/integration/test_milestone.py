@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from pyspark.sql import SparkSession
-from airtraffic.pipelines.milestone import run_milestone
+from airtraffic.jobs.milestone import run_milestone
 
 spark = (SparkSession.builder.master('local[2]').appName('milestone-test')
          .config('spark.sql.shuffle.partitions', '2').getOrCreate())

@@ -1,0 +1,155 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-minio-0-disk0
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: disk0-minio-0
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/minio-0-disk0
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-data-01
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-minio-0-disk1
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: disk1-minio-0
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/minio-0-disk1
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-data-01
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-minio-1-disk0
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: disk0-minio-1
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/minio-1-disk0
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-data-02
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-minio-1-disk1
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: disk1-minio-1
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/minio-1-disk1
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-data-02
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-minio-2-disk0
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: disk0-minio-2
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/minio-2-disk0
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-compute-01
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: airtraffic-minio-2-disk1
+spec:
+  accessModes:
+  - ReadWriteOnce
+  capacity:
+    storage: 10Gi
+  claimRef:
+    name: disk1-minio-2
+    namespace: airtraffic
+  local:
+    path: /srv/airtraffic/minio-2-disk1
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values:
+          - airtraffic-worker-compute-01
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: airtraffic-local-retain
+  volumeMode: Filesystem

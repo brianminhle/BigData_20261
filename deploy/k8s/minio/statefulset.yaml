@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: minio
+  namespace: airtraffic
+spec:
+  replicas: 3
+  serviceName: minio-headless
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: airtraffic-minio-cluster
+  template:
+    metadata:
+      labels:
+        app: airtraffic-minio-cluster
+    spec:
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                app: airtraffic-minio-cluster
+            topologyKey: kubernetes.io/hostname
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values: [airtraffic-worker-data-01, airtraffic-worker-data-02, airtraffic-worker-compute-01]
+      securityContext:
+        runAsUser: 1001
+        runAsGroup: 1001
+        runAsNonRoot: true
+      containers:
+      - name: minio
+        image: bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+        command:
+        - /opt/bitnami/minio/bin/minio
+        - server
+        - --address
+        - :9000
+        - --console-address
+        - :9001
+        - --certs-dir
+        - /tmp/certs
+        - http://minio-{0...2}.minio-headless.airtraffic.svc.cluster.local/data{0...1}
+        env:
+        - name: HOME
+          value: /tmp
+        envFrom:
+        - secretRef:
+            name: airtraffic-minio-root
+        ports:
+        - containerPort: 9000
+          name: s3
+        - containerPort: 9001
+          name: console
+        readinessProbe:
+          httpGet:
+            path: /minio/health/cluster
+            port: s3
+          periodSeconds: 15
+        startupProbe:
+          failureThreshold: 30
+          httpGet:
+            path: /minio/health/live
+            port: s3
+          periodSeconds: 10
+        resources:
+          limits:
+            cpu: "3"
+            memory: 768Mi
+          requests:
+            cpu: 100m
+            memory: 384Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - mountPath: /data0
+          name: disk0
+        - mountPath: /data1
+          name: disk1
+        - mountPath: /tmp
+          name: temporary
+      volumes:
+      - name: temporary
+        emptyDir:
+          sizeLimit: 256Mi
+      terminationGracePeriodSeconds: 120
+  volumeClaimTemplates:
+  - metadata:
+      name: disk0
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: airtraffic-local-retain
+      resources:
+        requests:
+          storage: 10Gi
+  - metadata:
+      name: disk1
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: airtraffic-local-retain
+      resources:
+        requests:
+          storage: 10Gi

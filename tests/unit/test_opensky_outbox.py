@@ -8,9 +8,9 @@ from unittest.mock import Mock
 
 from minio.error import S3Error
 
-from airtraffic.ingestion.opensky_api import BoundingBox, state_events
-from airtraffic.ingestion.state_outbox import collect_once, publish_pending
-from airtraffic.storage.snapshots import SnapshotStore
+from airtraffic.ingestion.opensky import BoundingBox, state_events
+from airtraffic.ingestion.collector import collect_once, publish_pending
+from airtraffic.storage.minio import SnapshotStore
 
 
 class MemoryObjects:

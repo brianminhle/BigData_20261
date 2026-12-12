@@ -4,7 +4,7 @@ import copy
 import uuid
 from unittest.mock import patch
 from pymongo.collection import Collection
-from airtraffic.serving.mongo import connect_database, ServingStore
+from airtraffic.storage.mongo import connect_database, ServingStore
 
 base = connect_database()
 database = base.client.get_database('serving_test_' + uuid.uuid4().hex, write_concern=base.write_concern)

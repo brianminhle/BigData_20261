@@ -9,7 +9,7 @@ phục vụ dashboard.
 Trên lab đã có namespace và Secret, chạy từ gốc repo.
 
 ```bash
-kubectl --kubeconfig deploy/k8s/kubeconfig apply -f deploy/k8s/
+kubectl --kubeconfig deploy/k8s/kubeconfig apply -k deploy/k8s/
 ```
 
 Xem [hướng dẫn triển khai](deploy/k8s/README.md) để tạo Secret, bật lịch và
@@ -19,4 +19,12 @@ mở dashboard.
 
 - [Pipeline OpenSky](docs/pipeline.md) gồm sơ đồ, xử lý dữ liệu và API.
 - [Vận hành và nghiệm thu](docs/operations.md) gồm cách truy cập, phục hồi và kết quả chạy thật.
-- [Raw ADS-B replay](docs/raw-replay.md) gồm lệnh Compose và importer Avro.
+
+## Kiểm thử
+
+Chạy `make test` để build image, chạy unit test và năm bài kiểm thử Spark local.
+Khi đã có image mới nhất, dùng `make test-lab` để chạy lại hoặc `make test-unit`
+để chỉ chạy unit test. Các bài cần Kafka, MinIO hoặc MongoDB thật chạy riêng.
+
+Để mở dashboard ngoài cụm, đặt `AIRTRAFFIC_MONGO_URI` cho tài khoản đọc MongoDB
+và chạy `make dashboard-serve` trong môi trường Python đã cài package.

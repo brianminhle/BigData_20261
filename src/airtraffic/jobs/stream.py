@@ -1,92 +1,65 @@
-"""Consume one isolated replay run and publish finalized streaming Silver epochs."""
+"""Run one Spark state-vector stage; credentials are supplied through environment."""
 
 import argparse
-import math
-from pyspark.sql import SparkSession, functions as F
-from airtraffic.config import KAFKA_BOOTSTRAP_SERVERS, RAW_TOPIC, STREAMING_ROOT
-from airtraffic.ingestion.bronze import archive_rows
-from airtraffic.pipelines.streaming import StreamingEpochs
+import json
+import os
+import signal
 
-
-def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run-id", required=True)
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--bootstrap-servers", default=KAFKA_BOOTSTRAP_SERVERS)
-    parser.add_argument("--topic", default=RAW_TOPIC)
-    parser.add_argument("--output-root", default=STREAMING_ROOT)
-    parser.add_argument("--watermark-seconds", type=float, default=30)
-    parser.add_argument("--expected-deliveries", type=int)
-    parser.add_argument("--max-offsets", type=int, default=10000)
-    parser.add_argument("--available-now", action="store_true")
-    parser.add_argument("--starting-offsets", default="earliest")
-    args = parser.parse_args(argv)
-    if not args.version.replace("-", "").replace("_", "").isalnum():
-        parser.error(
-            "Version must contain only letters, numbers, hyphens or underscores"
-        )
-    if (
-        not math.isfinite(args.watermark_seconds)
-        or args.watermark_seconds < 0
-        or args.max_offsets < 1
-    ):
-        parser.error("Invalid watermark or offset limit")
-    if args.expected_deliveries is not None and args.expected_deliveries < 1:
-        parser.error("Completion count must be positive")
-    return args
+from airtraffic.ingestion.opensky import BoundingBox
+from airtraffic.processing.streaming import start_stage
+from airtraffic.storage.spark import lake_session
 
 
 def main():
-    args = parse_args()
-    spark = (
-        SparkSession.builder.appName("raw-adsb-stateful")
-        .config("spark.sql.adaptive.enabled", "false")
-        .config("spark.sql.shuffle.partitions", "4")
-        .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.hadoop.parquet.block.size", "33554432")
-        .getOrCreate()
-    )
-    spark.sparkContext.setLogLevel("WARN")
-    root = args.output_root.rstrip("/") + "/" + args.version
-    incoming = (
-        spark.readStream.format("kafka")
-        .option("kafka.bootstrap.servers", args.bootstrap_servers)
-        .option("subscribe", args.topic)
-        .option("startingOffsets", args.starting_offsets)
-        .option("failOnDataLoss", "true")
-        .option("maxOffsetsPerTrigger", args.max_offsets)
-        .load()
-    )
-    rows = archive_rows(incoming).where(F.col("envelope.run_id") == args.run_id)
-    sink = StreamingEpochs(
-        spark,
-        root + "/epochs",
-        args.run_id,
-        args.watermark_seconds,
-        args.expected_deliveries,
-    )
-    writer = rows.writeStream.option(
-        "checkpointLocation", root + "/checkpoint"
-    ).foreachBatch(sink)
-    writer = (
-        writer.trigger(availableNow=True)
-        if args.available_now
-        else writer.trigger(processingTime="5 seconds")
-    )
-    try:
-        query = writer.start()
-        while not query.awaitTermination(2):
-            progress = query.lastProgress
-            if (
-                sink.completed
-                and progress
-                and progress["batchId"] >= sink.completed_epoch
-            ):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--stage', choices=['archive', 'dedup', 'windows', 'updates', 'all', 'rebuild'], required=True)
+    parser.add_argument('--output', required=True, help='Dedicated output root; never share across topics or configurations')
+    parser.add_argument('--bronze-source', help='Committed Bronze path for --stage rebuild')
+    parser.add_argument('--bootstrap-servers', default=os.getenv('AIRTRAFFIC_KAFKA_BOOTSTRAP_SERVERS', 'localhost:19093'))
+    parser.add_argument('--topic', default=os.getenv('AIRTRAFFIC_STATES_TOPIC', 'airtraffic.states.opensky.v1'))
+    parser.add_argument('--bbox', nargs=4, type=float, default=[8, 24, 102, 110])
+    parser.add_argument('--watermark', choices=['5 minutes', '10 minutes', '30 minutes'], default='10 minutes')
+    parser.add_argument('--available-now', action='store_true')
+    parser.add_argument('--insecure', action='store_true')
+    args = parser.parse_args()
+    if args.stage == 'rebuild':
+        if not args.bronze_source:
+            parser.error('--stage rebuild requires --bronze-source and a separate --output')
+        args.bronze_source = args.bronze_source.rstrip('/')
+        args.available_now = True
+    elif args.bronze_source:
+        parser.error('--bronze-source is only supported by --stage rebuild')
+    args.box = BoundingBox(*args.bbox)
+    use_minio = any(path.startswith("s3a://") for path in (args.output, args.bronze_source or ""))
+    with lake_session(f"airtraffic-states-{args.stage}", args.insecure, use_minio=use_minio) as spark:
+        stages = {'all': ['archive', 'dedup', 'windows'], 'rebuild': ['dedup', 'windows']}.get(args.stage, [args.stage])
+        queries = []
+
+        def stop_queries(*_):
+            for query in queries:
                 query.stop()
-                break
-    finally:
-        spark.stop()
+
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, stop_queries)
+        for stage in stages:
+            stage_args = argparse.Namespace(**vars(args))
+            stage_args.stage = stage
+            query = start_stage(spark, stage_args)
+            queries.append(query)
+            if args.available_now:
+                query.awaitTermination()
+        if not args.available_now:
+            reported = {}
+            while not spark.streams.awaitAnyTermination(30):
+                for stage, query in zip(stages, queries):
+                    progress = query.lastProgress
+                    if progress and reported.get(stage) != progress['batchId']:
+                        reported[stage] = progress['batchId']
+                        print(json.dumps({'stage': stage, 'batch_id': progress['batchId'],
+                                          'input_rows': progress['numInputRows'],
+                                          'event_time': progress.get('eventTime', {}),
+                                          'state': progress.get('stateOperators', [])}), flush=True)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

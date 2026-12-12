@@ -1,5 +1,7 @@
 """Filter pre-aggregated views without summing distinct counts across cells."""
 
+from airtraffic.config import WINDOW_SECONDS
+
 
 def query_view(view, params):
     scopes = view.get('scopes', sorted({row['scope_id'] for row in view['windows']}))
@@ -24,11 +26,11 @@ def time_range(latest_snapshot, params):
         hours = int(params['hours'][0])
         if not 1 <= hours <= 168 or 'start' in params or 'end' in params:
             raise ValueError('Use hours 1–168 or an explicit range')
-        end = ((latest_snapshot or 0) // 300 + 1) * 300
+        end = ((latest_snapshot or 0) // WINDOW_SECONDS + 1) * WINDOW_SECONDS
         start = max(0, end - hours * 3600)
     else:
         start = int(params.get('start', ['0'])[0])
         end = int(params.get('end', [str(2**53)])[0])
-    if start < 0 or end <= start or start % 300 or (end != 2**53 and end % 300):
+    if start < 0 or end <= start or start % WINDOW_SECONDS or (end != 2**53 and end % WINDOW_SECONDS):
         raise ValueError('Use a valid time range aligned to 5-minute boundaries')
     return start, end

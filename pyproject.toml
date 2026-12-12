@@ -1,3 +1,26 @@
 [build-system]
 requires = ["setuptools>=65"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "airtraffic"
+version = "0.1.0"
+description = "OpenSky state ingestion and air traffic analytics"
+requires-python = ">=3.10"
+dependencies = [
+    "kafka-python==2.2.15",
+    "minio==7.2.20",
+    "pymongo==4.10.1",
+]
+
+[project.scripts]
+airtraffic-collect-states = "airtraffic.jobs.collect:main"
+airtraffic-process-states = "scripts.process_states:main"
+
+[tool.setuptools.packages.find]
+where = ["src", "."]
+include = ["airtraffic", "airtraffic.*", "scripts"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"airtraffic.serving" = ["static/*.html", "static/*.css", "static/*.js"]

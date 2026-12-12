@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: airtraffic
+spec:
+  ports:
+  - name: s3
+    port: 9000
+    targetPort: 9000
+  selector:
+    app: airtraffic-minio-cluster
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio-headless
+  namespace: airtraffic
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+  - name: s3
+    port: 9000
+  selector:
+    app: airtraffic-minio-cluster

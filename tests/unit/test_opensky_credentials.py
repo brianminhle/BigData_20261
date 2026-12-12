@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from airtraffic.ingestion.credentials import load_credentials
+from airtraffic.ingestion.opensky import load_credentials
 
 
 class CredentialTests(unittest.TestCase):

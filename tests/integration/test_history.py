@@ -6,11 +6,11 @@ from pathlib import Path
 import tempfile
 
 from pyspark.sql import SparkSession
-from airtraffic.ingestion.opensky_api import BoundingBox
-from airtraffic.pipelines.history_batch import run_history
-from airtraffic.serving.history import merge_density, read_history
-from airtraffic.storage.spark_files import prune_runs
-from airtraffic.storage.snapshots import encode
+from airtraffic.ingestion.opensky import BoundingBox
+from airtraffic.jobs.history import run_history
+from airtraffic.serving.dashboard import merge_density, read_history
+from airtraffic.storage.spark import prune_runs
+from airtraffic.storage.minio import encode
 
 INSIDE = ["abc123", "ABC123", "Vietnam", 100, 110, 105.1, 20.1,
           11000.0, False, 180.0, 90.0, 0.0, None, None, None, False, 0]

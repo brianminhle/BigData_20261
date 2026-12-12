@@ -1,6 +1,6 @@
 """Verify cross-cell distinct counts against actual Spark aggregation."""
 from pyspark.sql import SparkSession
-from airtraffic.serving.aggregate import build_view
+from airtraffic.serving.dashboard import build_view
 
 spark = SparkSession.builder.master('local[1]').appName('dashboard-aggregation-test').getOrCreate()
 spark.sparkContext.setLogLevel('ERROR')

@@ -1,4 +1,4 @@
-"""Run in the stream image on the Compose network; never calls OpenSky."""
+"""Verify streaming with Kafka and MinIO without calling OpenSky."""
 
 from argparse import Namespace
 import json
@@ -8,12 +8,11 @@ import uuid
 from pyspark.sql import SparkSession
 from kafka.admin import KafkaAdminClient, NewTopic
 
-from airtraffic.ingestion.opensky_api import BoundingBox, state_events
-from airtraffic.ingestion.kafka import create_producer
-from airtraffic.ingestion.state_kafka import publish_states
-from airtraffic.storage.state_connection import connect_store
-from airtraffic.pipelines.state_stream import start_stage, aircraft_windows
-from airtraffic.pipelines.state_batch import process_snapshots
+from airtraffic.ingestion.opensky import BoundingBox, state_events
+from airtraffic.ingestion.collector import create_producer, publish_states
+from airtraffic.storage.minio import connect_store
+from airtraffic.processing.streaming import start_stage, aircraft_windows
+from scripts.process_states import process_snapshots
 from tempfile import TemporaryDirectory
 from pathlib import Path
 

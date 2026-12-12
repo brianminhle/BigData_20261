@@ -1,1 +1,1 @@
-"""Read-only dashboard over exported lake aggregates."""
+"""Dashboard and read-only API for published OpenSky data."""

@@ -1,0 +1,57 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: airtraffic-freshness
+  namespace: airtraffic
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 45
+      backoffLimit: 0
+      template:
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - args:
+            - |
+              from urllib.error import HTTPError
+              from urllib.request import urlopen
+              try:
+                  with urlopen('http://airtraffic-api:18080/freshnessz', timeout=10) as response:
+                      print(response.read().decode(), flush=True)
+              except HTTPError as error:
+                  print(error.read().decode(), flush=True)
+                  raise SystemExit(1) from None
+            command:
+            - python3
+            - -c
+            image: airtraffic-serving:local
+            imagePullPolicy: IfNotPresent
+            name: check
+            resources:
+              limits:
+                cpu: 100m
+                memory: 64Mi
+              requests:
+                cpu: 20m
+                memory: 32Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+          nodeSelector:
+            airtraffic.io/pool: compute
+          restartPolicy: Never
+          securityContext:
+            runAsGroup: 10001
+            runAsNonRoot: true
+            runAsUser: 10001
+            seccompProfile:
+              type: RuntimeDefault
+  schedule: '*/5 * * * *'
+  successfulJobsHistoryLimit: 1
+  suspend: true

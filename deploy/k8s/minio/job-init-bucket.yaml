@@ -1,0 +1,42 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: airtraffic-bucket-init
+  namespace: airtraffic
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - command:
+        - python3
+        - -m
+        - airtraffic.jobs.init_states_local
+        env:
+        - name: AIRTRAFFIC_MINIO_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              key: AIRTRAFFIC_MINIO_ACCESS_KEY
+              name: airtraffic-states-credentials
+        - name: AIRTRAFFIC_MINIO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              key: AIRTRAFFIC_MINIO_SECRET_KEY
+              name: airtraffic-states-credentials
+        envFrom:
+        - configMapRef:
+            name: airtraffic-states
+        image: airtraffic-states:local
+        imagePullPolicy: IfNotPresent
+        name: bucket-init
+        resources:
+          limits:
+            cpu: 500m
+            memory: 512Mi
+          requests:
+            cpu: 50m
+            memory: 128Mi
+      nodeSelector:
+        airtraffic.io/pool: compute
+      restartPolicy: OnFailure

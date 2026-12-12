@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongo
+  namespace: airtraffic
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongo
+  serviceName: mongo
+  template:
+    metadata:
+      labels:
+        app: mongo
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - args:
+        - --wiredTigerCacheSizeGB
+        - "0.25"
+        envFrom:
+        - secretRef:
+            name: airtraffic-mongo-bootstrap
+        image: mongo:7.0@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
+        name: mongo
+        ports:
+        - containerPort: 27017
+          name: mongo
+        readinessProbe:
+          exec:
+            command:
+            - mongosh
+            - --quiet
+            - --eval
+            - 'quit(db.adminCommand({ping:1}).ok ? 0 : 1)'
+          initialDelaySeconds: 15
+          periodSeconds: 10
+        resources:
+          limits:
+            cpu: "1"
+            memory: 1Gi
+          requests:
+            cpu: 250m
+            memory: 512Mi
+        volumeMounts:
+        - mountPath: /data/db
+          name: database
+        - mountPath: /docker-entrypoint-initdb.d
+          name: initialization
+          readOnly: true
+      nodeSelector:
+        airtraffic.io/pool: data
+      volumes:
+      - configMap:
+          name: airtraffic-mongo-init-t94kh25tth
+        name: initialization
+  volumeClaimTemplates:
+  - metadata:
+      name: database
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 10Gi
+      storageClassName: airtraffic-local-retain

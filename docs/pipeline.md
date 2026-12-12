@@ -3,7 +3,7 @@
 Pipeline theo dõi mật độ máy bay, chuyển động quan sát được và chất lượng bản ghi
 trong vùng mặc định 8–24°N, 102–110°E. Xem [triển khai Kubernetes](../deploy/k8s/README.md).
 
-Sơ đồ chỉnh sửa được gồm luồng dữ liệu và bố trí ba node của `airtraffic-lab`.
+Sơ đồ chỉnh sửa được gồm luồng dữ liệu và bố trí bốn node của `airtraffic-lab`.
 [Mở sơ đồ draw.io](airtraffic-architecture.drawio).
 
 ```mermaid
@@ -96,9 +96,9 @@ vì một ICAO có thể xuất hiện ở nhiều ô.
 
 ## Spark Batch
 
-CronJob chạy mỗi 15 phút, phân tích 24 giờ tính theo snapshot mới nhất. Driver
+CronJob gọi `jobs/batch.py recent` mỗi 15 phút, phân tích 24 giờ tính theo snapshot mới nhất. Driver
 Spark tạo hai executor pod. Chế độ phân tích khoảng riêng dùng
-`src/airtraffic/jobs/analyze_states.py` với `--start`, `--end` và `--output`.
+`src/airtraffic/jobs/batch.py` với `--start`, `--end` và `--output`.
 Mốc thời gian là Unix UTC, căn theo 300 giây, khoảng `[start,end)`. Mỗi run ghi
 vào một đường dẫn mới và có `_SUCCESS` ở gốc khi hoàn tất.
 
@@ -116,7 +116,7 @@ khoảng thời gian hệ thống không thu thập. Output Parquet phân vùng 
 
 ### Phân tích bổ sung
 
-`src/airtraffic/jobs/analyze_milestone.py` chạy trên một khoảng Silver/Gold cố
+`src/airtraffic/jobs/batch.py --milestone` chạy trên một khoảng Silver/Gold cố
 định, cùng tham số `--root`, `--output`, `--start`, `--end` như Spark Batch.
 
 | Output | Nội dung |
@@ -172,7 +172,16 @@ Tham số sai trả HTTP 400, backend chưa sẵn sàng trả HTTP 503.
 
 ## Vị trí code
 
-Trong `src/airtraffic/`, `ingestion/` lấy và phát dữ liệu, `processing/` kiểm
-tra và chuẩn hóa, `pipelines/` xử lý batch/stream, `storage/` quản lý lưu trữ,
-`analytics/` chứa các phép phân tích và `serving/` cung cấp API. Các CLI và
-Spark entrypoint nằm trong `jobs/`.
+Trong `src/airtraffic/`, bắt đầu từ `jobs/` để xem từng bước chạy.
+
+| Bước | File chính | Xử lý |
+| --- | --- | --- |
+| Thu thập | `jobs/collect.py` | `ingestion/opensky.py` gọi API, `ingestion/collector.py` lưu snapshot và gửi Kafka |
+| Streaming | `jobs/stream.py` | `processing/states.py` chuẩn hóa dữ liệu, `processing/streaming.py` quản lý các stage và checkpoint |
+| Phân tích | `jobs/batch.py` | `analytics/` tính mật độ, chuyển động và chất lượng |
+| Phân tích bổ sung | `jobs/milestone.py` | `analytics/advanced.py` xử lý đồ thị, bucketing và dự báo |
+| Tái tạo lịch sử | `jobs/history.py` | Đọc snapshot MinIO và tính các cửa sổ đã đóng |
+| Công bố | `jobs/publish.py` | `serving/dashboard.py` tổng hợp dữ liệu, `storage/mongo.py` ghi MongoDB |
+
+API chạy qua `serving/server.py`. Các công cụ khởi tạo, chuyển snapshot và
+đối chiếu kết quả local nằm trong `scripts/` ở gốc repo.

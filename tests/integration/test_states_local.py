@@ -5,8 +5,8 @@ import os
 import time
 from kafka import KafkaConsumer, TopicPartition
 
-from airtraffic.ingestion.opensky_api import BoundingBox, state_events
-from airtraffic.storage.state_connection import connect_store
+from airtraffic.ingestion.opensky import BoundingBox, state_events
+from airtraffic.storage.minio import connect_store
 
 
 def main():

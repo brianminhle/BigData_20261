@@ -3,20 +3,19 @@
 from dataclasses import asdict
 import hashlib
 import json
-from pathlib import Path
-import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from airtraffic.ingestion.opensky_api import BoundingBox, validate_snapshot
-from airtraffic.processing.archived_states import decode_snapshot
-from airtraffic.processing.state_vectors import scope_id_for
+from airtraffic.ingestion.opensky import BoundingBox, validate_snapshot
+from airtraffic.processing.states import decode_snapshot
+from airtraffic.processing.states import scope_id_for
 from airtraffic.serving.server import handler_for
-from airtraffic.storage.snapshots import encode
+from airtraffic.storage.minio import encode
 
 INSIDE = ["abc123", "ABC123", "Vietnam", 100, 110, 105.1, 20.1,
           11000.0, False, 180.0, 90.0, 0.0, None, None, None, False, 0]
@@ -72,7 +71,7 @@ class MemoryStore:
         return key
 
     def load_verified(self, key):
-        from airtraffic.storage.snapshots import verify_snapshot
+        from airtraffic.storage.minio import verify_snapshot
         return verify_snapshot(self.objects[key], key)
 
 
@@ -82,14 +81,14 @@ class TransferTests(unittest.TestCase):
                 "collected_at": 125.5, **changes}
 
     def test_archive_stores_verified_snapshot(self):
-        from airtraffic.jobs.transfer_snapshot import archive
+        from scripts.transfer_snapshot import archive
         store = MemoryStore()
         result = archive(store, self.document())
         self.assertEqual(result["snapshot_time"], 120)
         self.assertIn(result["snapshot"], store.objects)
 
     def test_archive_rejects_invalid_documents(self):
-        from airtraffic.jobs.transfer_snapshot import archive
+        from scripts.transfer_snapshot import archive
         bad_documents = (self.document(collected_at=0), self.document(collected_at="now"),
                          self.document(response={"time": 120, "states": [["short"]]}),
                          {"response": {"time": 120, "states": []}})
@@ -100,23 +99,22 @@ class TransferTests(unittest.TestCase):
 
 class FreshnessTests(unittest.TestCase):
     def check(self, latest):
-        with tempfile.TemporaryDirectory() as directory:
-            view = Path(directory) / "view.json"
-            view.write_text(json.dumps({"latest_snapshot": latest}))
-            server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(str(view), freshness_limit=600))
-            server.RequestHandlerClass.log_message = lambda *_: None
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
+        store = Mock()
+        store.metadata.return_value = {"latest_snapshot": latest}
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(store, freshness_limit=600))
+        server.RequestHandlerClass.log_message = lambda *_: None
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/freshnessz"
             try:
-                url = f"http://127.0.0.1:{server.server_address[1]}/freshnessz"
-                try:
-                    with urlopen(url, timeout=5) as response:
-                        return response.status, json.load(response)
-                except HTTPError as error:
-                    return error.code, json.load(error)
-            finally:
-                server.shutdown()
-                server.server_close()
+                with urlopen(url, timeout=5) as response:
+                    return response.status, json.load(response)
+            except HTTPError as error:
+                return error.code, json.load(error)
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_recent_snapshot_is_fresh(self):
         status, body = self.check(int(time.time()) - 30)

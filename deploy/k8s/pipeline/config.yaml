@@ -1,0 +1,21 @@
+apiVersion: v1
+data:
+  AIRTRAFFIC_KAFKA_BOOTSTRAP_SERVERS: kafka.airtraffic.svc.cluster.local:9092
+  AIRTRAFFIC_MINIO_ENDPOINT: minio.airtraffic.svc.cluster.local:9000
+  AIRTRAFFIC_STATES_BUCKET: airtraffic-states
+  AIRTRAFFIC_STATES_TOPIC: airtraffic.states.opensky.v1
+kind: ConfigMap
+metadata:
+  name: airtraffic-states
+  namespace: airtraffic
+---
+apiVersion: v1
+data:
+  AIRTRAFFIC_MONGO_DATABASE: airtraffic
+  ANALYTICS_PREFIX: s3a://airtraffic-states/analytics
+  HISTORY_PREFIX: s3a://airtraffic-states/history
+  SERVING_ROOT: s3a://airtraffic-states/stream-v1
+kind: ConfigMap
+metadata:
+  name: airtraffic-serving
+  namespace: airtraffic

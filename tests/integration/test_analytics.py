@@ -7,7 +7,7 @@ from pyspark.sql import SparkSession
 from airtraffic.analytics.movement import movement_segments
 from airtraffic.analytics.density import density_statistics
 from airtraffic.analytics.quality import quality_views
-from airtraffic.pipelines.analytics_batch import run_analytics
+from airtraffic.jobs.batch import run_analytics
 
 spark = SparkSession.builder.master('local[2]').appName('analytics-test').config('spark.sql.shuffle.partitions','2').getOrCreate()
 spark.sparkContext.setLogLevel('ERROR')
@@ -34,7 +34,7 @@ try:
     assert sum(row.observations for row in long.collect()) == 6
     assert 'BroadcastHashJoin' in enriched._jdf.queryExecution().executedPlan().toString()
     gold = spark.createDataFrame([('a',i*300,20,105,v) for i,v in enumerate([1,2,3,10])],
-                                'scope_id string, window_start long, cell_lat_min long, cell_lon_min long, distinct_aircraft long')
+                                'scope_id string, window_start long, cell_lat_min long, cell_lon_min long, distinct_aircraft int')
     stats = density_statistics(gold).orderBy('window_start').collect()
     assert stats[0].baseline_mean is None
     assert stats[-1].baseline_mean == 2 and stats[-1].density_zscore == 8

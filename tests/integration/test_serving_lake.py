@@ -2,9 +2,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
 import re
+import time
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
-from airtraffic.serving.lake_reader import latest_completed_run, committed_table, recent_movement
+from airtraffic.serving.dashboard import latest_completed_run, committed_table, recent_movement
+from airtraffic.storage.spark import latest_snapshot
 
 spark=SparkSession.builder.master('local[1]').appName('serving-marker-test').config('spark.sql.session.timeZone','UTC').getOrCreate()
 spark.sparkContext.setLogLevel('ERROR')
@@ -42,6 +44,29 @@ try:
         plan=recent._jdf.queryExecution().executedPlan().toString()
         assert re.search(r'PartitionFilters: \[isnotnull\(event_date#\d+\), \(event_date#\d+ >= 2026-12-11\)\]', plan), plan
         assert recent.count()==18 and 'event_date' not in recent.columns
+    with TemporaryDirectory() as directory:
+        # Files written before the requested interval must be skipped without being opened.
+        now=int(time.time())
+        old=now-3*86400
+        incoming,output=Path(directory)/'input',directory+'/silver'
+        incoming.mkdir()
+        def append(name,snapshot):
+            (incoming/name).write_text('{"snapshot_time":%d}\n' % snapshot)
+            (spark.readStream.schema('snapshot_time long').json(str(incoming)).writeStream.format('parquet')
+             .option('path',output).option('checkpointLocation',directory+'/checkpoint')
+             .trigger(availableNow=True).start().awaitTermination())
+        read=lambda since: committed_table(spark,output,'snapshot_time long',since)
+        append('old.json',old)
+        log=Path(output)/'_spark_metadata'/'0'
+        log.write_text(re.sub(r'"modificationTime":\d+','"modificationTime":%d' % (old*1000),log.read_text()))
+        (log.parent/'.0.crc').unlink()
+        assert read(now-3600).count()==0
+        assert latest_snapshot(read)==old  # falls back to older files
+        append('new.json',now)
+        assert len(read(None).inputFiles())==2 and len(read(now-3600).inputFiles())==1
+        assert [row[0] for row in read(now-3600).collect()]==[now]
+        assert read(old).count()==2  # a file written at the boundary is kept
+        assert latest_snapshot(read)==now
     print('SERVING_LAKE_MARKER_PASS')
 finally:
     spark.stop()

@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airtraffic-stream
+  namespace: airtraffic
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: airtraffic-stream
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: airtraffic-stream
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - args:
+        - --master
+        - local[2]
+        - --conf
+        - spark.jars.ivy=/tmp/ivy
+        - --conf
+        - spark.sql.streaming.checkpointFileManagerClass=org.apache.spark.sql.execution.streaming.FileSystemBasedCheckpointFileManager
+        - /app/src/airtraffic/jobs/stream.py
+        - --stage
+        - all
+        - --output
+        - $(SERVING_ROOT)
+        - --insecure
+        command:
+        - /opt/spark/bin/spark-submit
+        env:
+        - name: AIRTRAFFIC_MINIO_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              key: AIRTRAFFIC_MINIO_ACCESS_KEY
+              name: airtraffic-states-credentials
+        - name: AIRTRAFFIC_MINIO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              key: AIRTRAFFIC_MINIO_SECRET_KEY
+              name: airtraffic-states-credentials
+        envFrom:
+        - configMapRef:
+            name: airtraffic-states
+        - configMapRef:
+            name: airtraffic-serving
+        image: airtraffic-state-stream:local
+        name: stream
+        resources:
+          limits:
+            cpu: "2"
+            memory: 3Gi
+          requests:
+            cpu: "1"
+            memory: 1Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /tmp
+          name: temporary
+        workingDir: /tmp
+      nodeSelector:
+        airtraffic.io/pool: compute
+      securityContext:
+        fsGroup: 185
+        runAsGroup: 185
+        runAsNonRoot: true
+        runAsUser: 185
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 120
+      volumes:
+      - emptyDir:
+          sizeLimit: 4Gi
+        name: temporary

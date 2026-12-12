@@ -55,3 +55,8 @@ credentials.*.json
 # Environment files with deployment secrets
 *.env
 !*.env.example
+deploy/k8s/kubeconfig*
+
+# Local documentation
+/docs/report.md
+/docs/huong-dan-doc-code.md

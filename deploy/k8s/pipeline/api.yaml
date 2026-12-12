@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: airtraffic-api
+  namespace: airtraffic
+spec:
+  ports:
+  - name: http
+    port: 18080
+    targetPort: http
+  selector:
+    app: airtraffic-api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airtraffic-api
+  namespace: airtraffic
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: airtraffic-api
+  template:
+    metadata:
+      labels:
+        app: airtraffic-api
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - args:
+        - --freshness-limit
+        - '900'
+        env:
+        - name: AIRTRAFFIC_MONGO_URI
+          valueFrom:
+            secretKeyRef:
+              key: MONGO_READER_URI
+              name: airtraffic-serving-credentials
+        envFrom:
+        - configMapRef:
+            name: airtraffic-serving
+        image: airtraffic-serving:local
+        livenessProbe:
+          httpGet:
+            path: /livez
+            port: http
+          periodSeconds: 20
+        name: api
+        ports:
+        - containerPort: 18080
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 10
+        resources:
+          limits:
+            cpu: "1"
+            memory: 256Mi
+          requests:
+            cpu: 100m
+            memory: 128Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /tmp
+          name: temporary
+      nodeSelector:
+        airtraffic.io/pool: compute
+      securityContext:
+        runAsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - emptyDir:
+          sizeLimit: 64Mi
+        name: temporary

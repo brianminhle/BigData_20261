@@ -3,8 +3,8 @@
 import json
 import unittest
 
-from airtraffic.ingestion.opensky_api import BoundingBox, state_events
-from airtraffic.processing.state_envelope import parse_envelope
+from airtraffic.ingestion.opensky import BoundingBox, state_events
+from airtraffic.processing.states import parse_envelope
 
 
 class EnvelopeTests(unittest.TestCase):

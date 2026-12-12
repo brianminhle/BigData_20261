@@ -1,0 +1,53 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: collect-opensky-states
+  namespace: airtraffic
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 110
+      backoffLimit: 0
+      template:
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - args:
+            - --once
+            - --insecure
+            envFrom:
+            - configMapRef:
+                name: airtraffic-states
+            - secretRef:
+                name: airtraffic-states-credentials
+            image: airtraffic-states:local
+            imagePullPolicy: IfNotPresent
+            name: collector
+            resources:
+              limits:
+                cpu: "1"
+                memory: 512Mi
+              requests:
+                cpu: 100m
+                memory: 128Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+          nodeSelector:
+            airtraffic.io/pool: compute
+          restartPolicy: Never
+          securityContext:
+            runAsGroup: 185
+            runAsNonRoot: true
+            runAsUser: 185
+            seccompProfile:
+              type: RuntimeDefault
+  schedule: '*/2 * * * *'
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 1
+  suspend: true

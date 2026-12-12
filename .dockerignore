@@ -1,6 +1,7 @@
 *
 !pyproject.toml
-!setup.cfg
+!scripts/
+!scripts/*.py
 !src/
 !src/**
 !deploy/
