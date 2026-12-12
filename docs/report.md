@@ -97,7 +97,7 @@ Kafka xóa thì không lấy lại được từ OpenSky. Vì vậy hệ thống
 gửi vào Kafka (outbox pattern). Bản lưu đó trở thành *master dataset* cho batch layer,
 đúng như mô hình Lambda. Để giảm nhược điểm "hai đường code", batch và stream dùng
 chung hàm chuẩn hóa (`state_vectors.py`) và công thức `observation_id`. Bài kiểm thử
-cũng đối chiếu Gold của stream với kết quả batch (mục 3.6).
+cũng đối chiếu Gold của stream với kết quả batch (mục 3.7).
 
 ### 2.2. Kiến trúc tổng thể
 
@@ -266,6 +266,44 @@ Bảng dưới ánh xạ từng yêu cầu Spark của đề bài vào vị trí
 | Custom aggregation (pandas UDF) | [traffic_cells.py:7-13](../src/airtraffic/analytics/traffic_cells.py#L7-L13) | `duration_weighted_speed`: tốc độ trung bình theo ô có trọng số thời gian, bỏ đoạn không hợp lệ |
 | `countDistinct`, `collect_set` | [aircraft_density.py:25](../src/airtraffic/analytics/aircraft_density.py#L25), [state_stream.py:42-44](../src/airtraffic/pipelines/state_stream.py#L42-L44) | Đếm ICAO24 duy nhất, cả trong batch lẫn trong state của stream |
 
+Window function có khung theo thời gian, thống kê và xếp hạng
+([density.py](../src/airtraffic/analytics/density.py)):
+
+```python
+history = (Window.partitionBy('scope_id', 'cell_lat_min', 'cell_lon_min')
+           .orderBy('window_start').rangeBetween(-baseline_seconds, -1))   # 1 giờ trước, không gồm cửa sổ hiện tại
+ranking = Window.partitionBy('scope_id', 'window_start').orderBy(F.col('distinct_aircraft').desc())
+return (gold.withColumn('baseline_mean', F.avg('distinct_aircraft').over(history))
+            .withColumn('baseline_stddev', F.stddev_samp('distinct_aircraft').over(history))
+            .withColumn('density_rank', F.dense_rank().over(ranking))
+            .withColumn('density_zscore', (F.col('distinct_aircraft') - F.col('baseline_mean'))
+                                          / F.col('baseline_stddev')))
+```
+
+Pivot và unpivot, kèm broadcast join với bảng nhãn
+([quality.py](../src/airtraffic/analytics/quality.py)):
+
+```python
+enriched = counts.join(F.broadcast(labels), 'quality_status', 'left')
+wide = (counts.groupBy('scope_id', 'window_start').pivot('quality_status', statuses)
+        .sum('count').fillna(0, subset=statuses))
+long = wide.unpivot(['scope_id', 'window_start'], statuses, 'quality_status', 'observations')
+```
+
+Hàm tổng hợp tự định nghĩa bằng pandas UDF
+([traffic_cells.py](../src/airtraffic/analytics/traffic_cells.py)):
+
+```python
+@F.pandas_udf(T.DoubleType())
+def duration_weighted_speed(distance_m: pd.Series, elapsed_seconds: pd.Series) -> float:
+    valid = distance_m.notna() & elapsed_seconds.notna() & (elapsed_seconds > 0)
+    if not valid.any():
+        return None
+    return float(distance_m[valid].sum() / elapsed_seconds[valid].sum())
+
+reliable.groupBy('cell').agg(duration_weighted_speed('distance_m', 'elapsed_seconds').alias('speed_mps'))
+```
+
 #### (2) Advanced Transformations
 
 | Kỹ thuật | Cài đặt |
@@ -273,6 +311,18 @@ Bảng dưới ánh xạ từng yêu cầu Spark của đề bài vào vị trí
 | Nhiều stage biến đổi | Kafka → Bronze → Silver → Gold, mỗi stage một query có checkpoint riêng ([state_stream.py:52-79](../src/airtraffic/pipelines/state_stream.py#L52-L79)) |
 | Chuỗi phép biến đổi phức tạp | `history_batch`: đọc file nhị phân → UDF giải mã và kiểm tra sha256 → broadcast join `coverage` → `explode` → `from_json` → dedup → window aggregate ([history_batch.py:36-47](../src/airtraffic/pipelines/history_batch.py#L36-L47)) |
 | UDF nghiệp vụ | `parse_envelope` kiểm tra và chuẩn hóa message Kafka, trả `observation` hoặc `error` ([state_stream.py:22](../src/airtraffic/pipelines/state_stream.py#L22)). `decode_snapshot` xác minh checksum snapshot ([history_batch.py:13](../src/airtraffic/pipelines/history_batch.py#L13)). UDF giải mã vị trí trong pipeline ADS-B ([observations.py:27](../src/airtraffic/processing/observations.py#L27)) |
+
+Chuỗi biến đổi của batch layer: file nhị phân, UDF giải mã, broadcast join, explode, parse JSON, dedup
+([history_batch.py](../src/airtraffic/pipelines/history_batch.py)):
+
+```python
+decode = F.udf(decode_snapshot, SNAPSHOT_SCHEMA)        # kiểm tra sha256, trả mảng observation JSON
+observations = (snapshots.join(F.broadcast(coverage), 'scope_id')
+                .select(F.explode('observations').alias('row'))
+                .select(F.from_json('row', OBSERVATION_SCHEMA + ', inside_scope boolean').alias('observation'))
+                .select('observation.*').dropDuplicates(['observation_id'])
+                .persist(StorageLevel.MEMORY_AND_DISK))
+```
 
 #### (3) Join Operations
 
@@ -282,6 +332,29 @@ Bảng dưới ánh xạ từng yêu cầu Spark của đề bài vào vị trí
 | Sort-merge join (hint `merge`) | [bucketed_traffic.py:13](../src/airtraffic/storage/bucketed_traffic.py#L13) | Join cạnh chuyển ô với số liệu hoạt động ở cả hai đầu cạnh, khi cả hai bảng đều lớn |
 | Tối ưu nhiều join | [bucketed_traffic.py:26-48](../src/airtraffic/storage/bucketed_traffic.py#L26-L48) | Hai join liên tiếp trên bảng đã bucket theo khóa join, so sánh số shuffle với bảng không bucket |
 | Anti join | [history.py:28](../src/airtraffic/serving/history.py#L28) | `left_anti` loại các cửa sổ stream đã được batch phủ trước khi `unionByName` |
+
+Broadcast join và anti join khi gộp batch với stream
+([history.py](../src/airtraffic/serving/history.py)):
+
+```python
+def merge_density(stream, batch, coverage):
+    hot = stream.alias('hot')
+    closed = F.broadcast(coverage).alias('closed')          # vài dòng: khoảng phủ của batch
+    covered = ((hot.scope_id == closed.scope_id) & (hot.window_start >= closed.start)
+               & (hot.window_start < closed.end))
+    tail = hot.join(closed, covered, 'left_anti').withColumn('density_source', F.lit('stream'))
+    return tail.unionByName(batch.withColumn('density_source', F.lit('batch')))
+```
+
+Hai sort-merge join liên tiếp trên bảng đã bucket
+([bucketed_traffic.py](../src/airtraffic/storage/bucketed_traffic.py)):
+
+```python
+edges.write.option('path', edge_path).bucketBy(buckets, 'src').sortBy('src').saveAsTable(edge_table, format='parquet')
+activity.write.option('path', activity_path).bucketBy(buckets, 'cell').sortBy('cell').saveAsTable(activity_table, format='parquet')
+enriched = (edges.hint('merge').join(source.hint('merge'), 'src')
+                 .join(destination.hint('merge'), 'dst'))
+```
 
 #### (4) Performance Optimization
 
@@ -293,16 +366,61 @@ Bảng dưới ánh xạ từng yêu cầu Spark của đề bài vào vị trí
 | Execution plan | Mỗi output batch lưu `executedPlan` thành `*-plan.txt` ([analytics_batch.py:44-46](../src/airtraffic/pipelines/analytics_batch.py#L44-L46)). Báo cáo bucketing đếm `SortMergeJoin`, `Bucketed: true`, `Exchange` trong plan. | Plan được lưu cạnh dữ liệu để kiểm tra lại sau |
 | Giảm shuffle partition | `spark.sql.shuffle.partitions=4` (mặc định 200) | Tránh 200 task rỗng mỗi micro-batch 30 giây |
 
+Partition pruning khi publisher đọc kết quả batch
+([lake_reader.py](../src/airtraffic/serving/lake_reader.py)):
+
+```python
+def recent_movement(spark, run, cutoff):
+    first_day = F.to_date(F.timestamp_seconds(F.lit(cutoff)))
+    return (spark.read.parquet(run + '/movement')
+            .where((F.col('event_date') >= first_day) & (F.col('snapshot_time') >= cutoff))
+            .drop('event_date'))
+# Plan: PartitionFilters: [isnotnull(event_date#223), (event_date#223 >= 2026-12-12)]
+```
+
 #### (5) Streaming Processing
 
 | Kỹ thuật | Cài đặt |
 | --- | --- |
 | Structured Streaming, output mode `append` | Bronze, Silver, Gold ghi Parquet file sink ([state_stream.py:75](../src/airtraffic/pipelines/state_stream.py#L75)). Gold chỉ ghi cửa sổ đã chốt. |
-| Output mode `update` + `foreachBatch` | Stage `updates` xuất các cửa sổ vừa thay đổi, kể cả cửa sổ chưa chốt ([state_stream.py:72-73](../src/airtraffic/pipelines/state_stream.py#L72-L73), [stream_updates.py](../src/airtraffic/storage/stream_updates.py)). Kết quả chạy thật ở mục 3.6. |
+| Output mode `update` + `foreachBatch` | Stage `updates` xuất các cửa sổ vừa thay đổi, kể cả cửa sổ chưa chốt ([state_stream.py:72-73](../src/airtraffic/pipelines/state_stream.py#L72-L73), [stream_updates.py](../src/airtraffic/storage/stream_updates.py)). Kết quả chạy thật ở mục 3.7. |
 | Watermark và dữ liệu đến trễ | `withWatermark('event_timestamp', '10 minutes')` ở Silver và Gold ([state_stream.py:33,41](../src/airtraffic/pipelines/state_stream.py#L33)). Bản ghi quá trễ bị loại khỏi Silver nhưng vẫn còn ở Bronze và snapshot, nên batch layer vẫn tính được. |
 | State management | `dropDuplicatesWithinWatermark(['observation_id'])` và aggregate theo cửa sổ. State được dọn theo watermark: trên cụm, state dedup giữ khoảng 83 dòng (27 KB), state cửa sổ khoảng 17 dòng. |
 | Exactly-once | Kafka offset và state lưu trong checkpoint. File sink ghi `_spark_metadata` theo batch nên idempotent. Sink `foreachBatch` bỏ qua `batch_id` đã có `_SUCCESS`. Reader chỉ đọc file đã commit. |
 | Theo dõi query | Mỗi batch in `batch_id`, số dòng vào, watermark và metrics của state ([stream_states.py:62-72](../src/airtraffic/jobs/stream_states.py#L62-L72)) |
+
+Ba stage của speed layer, mỗi stage một query có checkpoint riêng
+([state_stream.py](../src/airtraffic/pipelines/state_stream.py)):
+
+```python
+# Silver: dedup có watermark, state được dọn khi watermark vượt qua
+observations.withWatermark('event_timestamp', '10 minutes').dropDuplicatesWithinWatermark(['observation_id'])
+
+# Gold: đếm máy bay duy nhất theo cửa sổ 5 phút và ô 1°
+(valid.withWatermark('event_timestamp', watermark)
+      .groupBy(F.window('event_timestamp', '5 minutes'), 'scope_id',
+               F.floor('latitude').alias('cell_lat_min'), F.floor('longitude').alias('cell_lon_min'))
+      .agg(F.size(F.collect_set('icao24')).alias('distinct_aircraft')))
+
+writer = frame.writeStream.option('checkpointLocation', f'{root}/checkpoints/{args.stage}')
+if args.stage == 'updates':
+    writer = writer.outputMode('update').foreachBatch(update_sink(spark, root))
+else:
+    writer = writer.format('parquet').outputMode('append').option('path', f'{root}/{destination}')
+writer.trigger(processingTime='30 seconds').start()
+```
+
+Sink `foreachBatch` idempotent theo `batch_id`
+([stream_updates.py](../src/airtraffic/storage/stream_updates.py)):
+
+```python
+def write_batch(frame, batch_id):
+    destination = f'{root}/density-updates/batch_id={batch_id}'
+    if filesystem.exists(Path(destination + '/_SUCCESS')):
+        frame.count()            # batch đã ghi: vẫn phải tiêu thụ để query stateful tiến lên
+        return
+    frame.write.mode('overwrite').parquet(destination)
+```
 
 #### (6) Advanced Analytics
 
@@ -312,6 +430,32 @@ Bảng dưới ánh xạ từng yêu cầu Spark của đề bài vào vị trí
 | GraphFrames | Đỉnh là ô lưới, cạnh là chuyển ô của máy bay (`lag` của ô). `pageRank(resetProbability=0.15, maxIter=5)` và bậc vào/ra ([traffic_cells.py:29-47](../src/airtraffic/analytics/traffic_cells.py#L29-L47)) | 18 ô, 31 cạnh chuyển ô có hướng |
 | Thống kê | `stddev_samp`, z-score, `approxQuantile`, khoảng cách Haversine | Cột `density_zscore` trong output `density` |
 | Chuỗi thời gian | Cửa sổ trượt 1 giờ theo thời gian, `lag`/`lead` theo quỹ đạo, phát hiện gap > 600 giây | Output `movement` và `gaps` |
+
+Đồ thị chuyển ô và PageRank bằng GraphFrames
+([traffic_cells.py](../src/airtraffic/analytics/traffic_cells.py)):
+
+```python
+track = Window.partitionBy('scope_id', 'icao24').orderBy('time_position')
+edges = (located.select(F.lag('cell').over(track).alias('src'), F.col('cell').alias('dst'),
+                        'observation_gap', 'implausible_speed')
+         .where((F.col('src') != F.col('dst')) & ~F.col('observation_gap') & ~F.col('implausible_speed'))
+         .groupBy('src', 'dst').agg(F.count('*').alias('transitions')))
+graph = GraphFrame(activity.select(F.col('cell').alias('id')), edges)
+ranked = graph.pageRank(resetProbability=0.15, maxIter=5)
+metrics = ranked.vertices.join(graph.degrees, 'id', 'left')
+```
+
+Dự báo mật độ bằng MLlib, chia train/test theo thời gian
+([density_forecast.py](../src/airtraffic/analytics/density_forecast.py)):
+
+```python
+features = VectorAssembler(inputCols=['previous_aircraft', 'distinct_aircraft'], outputCol='features')
+cutoff = int(examples.select('target_time').distinct().approxQuantile('target_time', [0.8], 0.0)[0])
+training = examples.where(F.col('target_time') < cutoff)      # 80% thời gian đầu
+testing = examples.where(F.col('target_time') >= cutoff)      # 20% sau, không rò rỉ tương lai
+model = LinearRegression(labelCol='target_aircraft', regParam=0.1).fit(training)
+# so sánh RMSE với baseline "giữ nguyên số máy bay của cửa sổ hiện tại"
+```
 
 ### 3.3. Lưu trữ
 
@@ -363,7 +507,7 @@ Các điểm cấu hình chính:
 
 ### 3.5. Chiến lược triển khai
 
-- **Image bất biến từ repo:** `make runtime-build` tạo 3 image. Image được nạp thẳng vào containerd của worker (`docker save | ctr images import`), dùng `imagePullPolicy: IfNotPresent`. Không nhúng code qua ConfigMap (xem Lesson 6).
+- **Image bất biến từ repo:** `make runtime-build` tạo 3 image. Image được nạp thẳng vào containerd của worker (`docker save | ctr images import`), dùng `imagePullPolicy: IfNotPresent`. Không nhúng code qua ConfigMap (xem Lesson 11).
 - **Tách node theo vai trò:** nhãn `airtraffic.io/pool=data|compute` và `nodeSelector`. PV local có `reclaimPolicy: Retain`.
 - **Deployment** cho thành phần chạy lâu (api, publisher, stream), với `strategy: Recreate` để không bao giờ có hai stream ghi cùng checkpoint.
 - **CronJob** cho công việc định kỳ, với `concurrencyPolicy: Forbid`, `activeDeadlineSeconds` và `backoffLimit: 0`. Lần chạy tiếp theo là lần thử lại tự nhiên.
@@ -386,7 +530,31 @@ Các điểm cấu hình chính:
 | `report.json` và `*-plan.txt` của batch | Số dòng từng dataset, plan thực thi, RMSE, số shuffle |
 | `jcmd` trong pod | Heap và histogram đối tượng của JVM, dùng khi điều tra OOM |
 
-### 3.6. Kiểm thử và kết quả chạy thật
+### 3.6. Lớp hiển thị: API và dashboard
+
+Pod `airtraffic-api` vừa phục vụ REST API vừa phục vụ dashboard tĩnh
+([static/](../src/airtraffic/serving/static/)). API chỉ đọc MongoDB bằng tài khoản `reader` và chỉ đọc
+generation mà con trỏ `publications/active` đang trỏ tới.
+
+| Thành phần trên dashboard | Nội dung | Nguồn |
+| --- | --- | --- |
+| Bộ chọn vùng và khoảng thời gian | Vùng quan sát (`scope_id`), 1–24 giờ | `GET /api/overview?scope=&hours=` |
+| 4 ô chỉ số | Số observation, đỉnh máy bay trong một cửa sổ 5 phút, tỷ lệ có tọa độ, tỷ lệ vị trí cũ hơn 15 giây | `summary` của overview |
+| Lưới mật độ theo kinh độ và vĩ độ | Bản đồ nhiệt SVG các ô 1° × 1° của cửa sổ được chọn | `cells` (Gold hoặc history, có `density_source`) |
+| Biểu đồ máy bay theo thời gian | Số máy bay duy nhất trên toàn vùng theo từng cửa sổ | `windows` |
+| Bảng chuyển động và khoảng mất quan sát | Quỹ đạo của một ICAO24, khoảng cách và tốc độ suy ra, các gap trên 600 giây, có phân trang | `GET /api/movement`, `GET /api/gaps` |
+| Dòng trạng thái | Thời điểm snapshot mới nhất, cảnh báo khi dữ liệu cũ hơn 5 phút, thời điểm công bố | `latest_snapshot`, `published_at` |
+
+| Endpoint | Ý nghĩa |
+| --- | --- |
+| `GET /api/overview`, `/api/movement`, `/api/gaps` | Dữ liệu cho dashboard. Tham số sai trả HTTP 400, backend chưa sẵn sàng trả HTTP 503. |
+| `GET /livez`, `/readyz` | Probe của Kubernetes. `/readyz` chỉ đạt khi đọc được publication đã hoàn tất. |
+| `GET /freshnessz` | HTTP 200 khi snapshot mới nhất chưa quá 900 giây, ngược lại HTTP 503 |
+
+Dashboard tự làm mới mỗi 30 giây và xóa bảng chuyển động khi thấy generation mới, để không trộn hai
+lần công bố. Truy cập qua `kubectl port-forward service/airtraffic-api 18081:18080`.
+
+### 3.7. Kiểm thử và kết quả chạy thật
 
 **Kiểm thử tự động:**
 
@@ -445,239 +613,587 @@ Phần chênh 9 dòng giữa hai mode ở lần chạy đầu là các cửa s�
 
 ## 4. Lessons Learned
 
+Mỗi bài học theo cấu trúc của đề. Ở mục *Approaches Tried*, mỗi phương án được ghi rõ là
+**đã thử** (đã chạy hoặc triển khai thật) hay **cân nhắc** (đã phân tích nhưng không triển khai), kèm trade-off.
+
+**Đối chiếu với các nhóm bài học của đề:**
+
+| Nhóm của đề | Chủ đề con được đề cập | Bài học |
+| --- | --- | --- |
+| Data Ingestion | Nhiều nguồn, chất lượng, dữ liệu trễ, trùng lặp và phiên bản | 2, 3, 4, 10 |
+| Data Processing with Spark | Tối ưu job, quản lý bộ nhớ, partition tuning | 1, 6, 7 |
+| Stream Processing | Exactly-once, windowing, state, phục hồi | 3, 4, 13 |
+| Data Storage | Định dạng, phân vùng, nén, hot/cold | 5, 6 |
+| System Integration | Service discovery, xử lý lỗi, circuit breaker, cân bằng tải | 9 |
+| Performance Optimization | Caching, tối ưu truy vấn, cấp phát tài nguyên, điểm nghẽn | 6, 7, 8 |
+| Monitoring & Debugging | Metrics, cảnh báo, log, tìm nguyên nhân gốc | 1, 2 |
+| Scaling | Ngang và dọc, lập kế hoạch tài nguyên | 8 |
+| Data Quality & Testing | Kiểm tra dữ liệu, unit/integration test | 10 |
+| Security & Governance | Phân quyền, mã hóa, truy vết, quản lý thay đổi | 11, 12 |
+| Fault Tolerance | Phục hồi, nhân bản, sao lưu | 13 |
+
+Hai chủ đề con chưa được áp dụng nên không có bài học riêng:
+
+- *Cost-based optimization:* Spark CBO cần thống kê bảng (`ANALYZE TABLE`), không phù hợp với dữ liệu ghi thành từng run mới mỗi 15 phút. Hệ thống dựa vào Adaptive Query Execution mặc định của Spark 3.5.
+- *Auto-scaling:* cụm có số VM cố định.
+
 ### Lesson 1: Rò bộ nhớ khi Spark Structured Streaming chạy dài ngày trên S3A
+
+*Nhóm: Data Processing (memory management), Monitoring & Debugging (root cause analysis).*
 
 #### Problem Description
 
-- **Bối cảnh:** pod `airtraffic-stream` chạy liên tục ba query (archive, dedup, windows) với trigger 30 giây, ghi checkpoint lên MinIO qua `s3a://`. Driver chạy `local[2]` với heap mặc định 1 GB.
-- **Thách thức:** sau khoảng 29 giờ, stream chết vì `java.lang.OutOfMemoryError: Java heap space`. Khoảng 1,5 giờ trước khi chết, CronJob freshness báo dữ liệu cũ hai lần dù collector vẫn ghi đủ snapshot. Heap gần đầy làm GC chạy liên tục và micro-batch chậm lại, cộng thêm ngưỡng freshness ban đầu quá sát (xem Lesson 2).
-- **Ảnh hưởng:** dashboard trễ, sau đó stream dừng. Kubernetes tự khởi động lại pod và stream đọc tiếp từ checkpoint, nên không mất dữ liệu. Tuy vậy, lỗi sẽ lặp lại khoảng mỗi ngày một lần. State thực tế chỉ vài chục KB, nên đây không phải bài toán dữ liệu lớn hơn bộ nhớ.
+- **Context and background:** pod `airtraffic-stream` chạy liên tục ba query (archive, dedup, windows) với trigger 30 giây, ghi checkpoint lên MinIO qua `s3a://`. Driver chạy `local[2]` với heap mặc định 1 GB.
+- **Challenges encountered:** sau khoảng 29 giờ, stream chết vì `java.lang.OutOfMemoryError: Java heap space`. Trước đó khoảng 1,5 giờ, CronJob freshness báo dữ liệu cũ hai lần dù collector vẫn ghi đủ snapshot. Heap gần đầy làm GC chạy liên tục nên micro-batch chậm lại.
+- **System impact:** dashboard bị trễ, rồi stream dừng hẳn. Kubernetes tự khởi động lại pod và stream đọc tiếp từ checkpoint, nên không mất dữ liệu, nhưng lỗi sẽ lặp lại khoảng mỗi ngày. State thực tế chỉ vài chục KB, nên đây không phải chuyện dữ liệu lớn hơn bộ nhớ.
 
 #### Approaches Tried
 
-1. **Tăng `--driver-memory`:** nhanh nhưng chỉ đẩy thời điểm OOM ra xa nếu đúng là rò bộ nhớ. Container còn giới hạn 3 GiB.
-2. **Nghi ngờ metadata của file sink** (`_spark_metadata` của Silver đã 31 MB với khoảng 12.000 file): đo dung lượng thì thấy có tăng, nhưng không giải thích được tốc độ tăng heap.
-3. **Phân tích heap bằng `jcmd GC.class_histogram`** trong pod đang chạy:
-   - Sau 6 giờ, heap đã 500 MB.
-   - Có **1.543 instance `S3AInstrumentation`**, cùng số lượng tương ứng `MetricsSourceAdapter` và `MBeanInfo`, và hàng trăm nghìn lambda của `DynamicIOStatisticsBuilder`.
+1. **Đo metadata của file sink (đã thử):**
+   - Silver có khoảng 12.000 file, `_spark_metadata` 31 MB. Spark đọc lại log metadata đã gộp ở mỗi batch, nên đây là nghi phạm hợp lý.
+   - **Trade-off:** đo rất rẻ, nhưng con số không giải thích được việc heap tăng 500 MB trong 6 giờ.
+2. **Phân tích heap bằng `jcmd GC.class_histogram` ngay trong pod (đã thử):**
+   - Sau 6 giờ có **1.543 instance `S3AInstrumentation`**, cùng số lượng tương ứng `MetricsSourceAdapter` và `MBeanInfo`.
    - Tốc độ khoảng 4 instance mỗi phút, khớp với số lần ghi checkpoint của ba query.
-
-   Publisher cũng có 1.239 instance sau 36 giờ, vì nó đọc `_spark_metadata` qua cùng cơ chế.
+   - Publisher cũng có 1.239 instance sau 36 giờ.
+   - **Trade-off:** cần JDK trong image và hiểu nội bộ của Hadoop, nhưng chỉ ra đúng đối tượng bị rò.
+3. **Tăng `--driver-memory` lên 2 GB (cân nhắc):**
+   - **Trade-off:** chỉ một dòng cấu hình, nhưng với lỗi rò thì chỉ dời thời điểm OOM ra xa. Container còn giới hạn 3 GiB.
 
 #### Final Solution
 
 - **Nguyên nhân gốc:**
-  - Mặc định, Spark dùng `FileContextBasedCheckpointFileManager`. Với S3A, mỗi lần gọi `FileContext` tạo một `S3AFileSystem` mới, không qua cache của `FileSystem`.
-  - Mỗi instance đăng ký một metrics source vào `MetricsSystem` của Hadoop.
+  - Mặc định Spark dùng `FileContextBasedCheckpointFileManager`. Với S3A, mỗi lần gọi `FileContext` tạo một `S3AFileSystem` mới, không qua cache của `FileSystem`.
+  - Mỗi instance đăng ký một metrics source.
   - Hadoop 3.3.4 (đi kèm Spark 3.5) không gỡ đăng ký khi instance bị bỏ (HADOOP-18526), nên các đối tượng không bao giờ được giải phóng.
-- **Sửa:** đặt `spark.sql.streaming.checkpointFileManagerClass=org.apache.spark.sql.execution.streaming.FileSystemBasedCheckpointFileManager` cho stream và publisher ([pipeline.yaml](../deploy/k8s/pipeline.yaml)). Cơ chế này dùng `FileSystem.get`, có cache.
-- **Triển khai:** chỉ apply hai Deployment, không apply cả file, để không làm CronJob collector bị tạm dừng.
-- **Kết quả:** sau 7 phút, số `S3AInstrumentation` giữ ở **1** ở cả hai pod (trước đó tăng khoảng 4/phút). Stream đọc tiếp từ checkpoint với `batch_id` liên tục, publisher vẫn công bố bình thường.
+- **Sửa:** thêm `--conf spark.sql.streaming.checkpointFileManagerClass=org.apache.spark.sql.execution.streaming.FileSystemBasedCheckpointFileManager` cho stream và publisher. Cơ chế này dùng `FileSystem.get`, có cache.
+- **Triển khai:** chỉ apply hai Deployment này. `kubectl diff` cho thấy apply cả file sẽ tạm dừng CronJob collector.
+- **Kết quả:** sau 7 phút, số `S3AInstrumentation` giữ ở **1** ở cả hai pod, trong khi trước đó tăng khoảng 4/phút. Stream đọc tiếp từ checkpoint với `batch_id` liên tục.
 
 #### Key Takeaways
 
-- Với job streaming chạy lâu, cần theo dõi **xu hướng heap**, không chỉ trạng thái pod. OOM sau một ngày thường là rò bộ nhớ chứ không phải thiếu bộ nhớ.
-- `jcmd <pid> GC.class_histogram` trong container là cách rẻ nhất để tìm đối tượng tích tụ. Nên làm bước này trước khi tăng RAM.
-- Khi dùng object storage làm checkpoint, phải kiểm tra `CheckpointFileManager` và phiên bản `hadoop-aws`. Hai thứ này ảnh hưởng tới cả hiệu năng lẫn độ ổn định.
-- Checkpoint và `Recreate` đã biến một sự cố OOM thành một lần khởi động lại không mất dữ liệu. Thiết kế phục hồi nên có trước khi gặp lỗi.
+- OOM sau một ngày chạy thường là rò bộ nhớ chứ không phải thiếu bộ nhớ. Cần theo dõi **xu hướng heap**, không chỉ trạng thái pod.
+- `jcmd <pid> GC.class_histogram` là cách rẻ nhất để tìm đối tượng tích tụ. Nên làm bước này trước khi tăng RAM.
+- Khi dùng object storage cho checkpoint, phải kiểm tra `CheckpointFileManager` và phiên bản `hadoop-aws`.
 
-### Lesson 2: Nguồn dữ liệu bị chặn và dữ liệu không thể lấy lại
+### Lesson 2: Nguồn dữ liệu bị chặn và cảnh báo độ tươi
+
+*Nhóm: Data Ingestion, Monitoring & Debugging (alerts).*
 
 #### Problem Description
 
-- **Bối cảnh:** collector trong VM đi ra Internet qua NAT của máy host Windows.
-- **Thách thức:** từ 07/12, mọi lần gọi OpenSky đều timeout. Ngày 07/12 chỉ có 1 snapshot, ngày 08/12 có 2. Dashboard đứng yên ở dữ liệu cũ khoảng 47 giờ mà không ai được báo.
-- **Ảnh hưởng:** OpenSky không cho lấy lại quá khứ, nên khoảng thời gian đó mất vĩnh viễn. Không có cảnh báo, nên lỗi chỉ được phát hiện khi có người mở dashboard.
+- **Context and background:** collector trong VM đi ra Internet qua NAT của máy host Windows. OpenSky không có API lấy lại quá khứ.
+- **Challenges encountered:** từ 07/12, mọi lần gọi OpenSky đều timeout. Ngày 07/12 chỉ có 1 snapshot, ngày 08/12 có 2. Dashboard đứng yên ở dữ liệu cũ khoảng 47 giờ mà không có cảnh báo nào.
+- **System impact:** khoảng thời gian đó mất vĩnh viễn. Lỗi chỉ được phát hiện khi có người mở dashboard.
 
 #### Approaches Tried
 
-1. **Kiểm tra từng tầng:** DNS và TCP từ pod, từ VM, rồi từ máy host. Host cũng không tới được OpenSky, còn các trang khác vẫn bình thường. Nguyên nhân là máy host bật **Cloudflare WARP**, và OpenSky từ chối IP của WARP.
-2. **Loại riêng IP của OpenSky khỏi đường hầm WARP (split tunnel):** giữ được WARP cho các việc khác, nhưng phụ thuộc cấu hình trên từng máy host.
-3. **Đường vòng khi lab không ra được Internet:** công cụ `transfer_snapshot`. `capture` lấy snapshot trên một máy có mạng. `archive` kiểm tra từng hàng rồi ghi vào outbox của lab, và collector phát snapshot đó vào Kafka ở lần chạy sau.
-4. **Tắt WARP trên host:** đơn giản nhất và khôi phục ngay.
+1. **Chẩn đoán theo từng tầng (đã thử):**
+   - Kiểm tra DNS và TCP từ pod, từ VM, rồi từ máy host. Host cũng không tới được OpenSky, nguyên nhân là host bật Cloudflare WARP và OpenSky từ chối IP của WARP.
+   - **Trade-off:** mất thời gian, nhưng tránh được việc sửa nhầm chỗ, như sửa NetworkPolicy hay DNS của cụm.
+2. **Loại riêng IP của OpenSky khỏi đường hầm WARP (đã thử, không áp dụng được):**
+   - Thay đổi cấu hình split tunnel của WARP cần quyền quản trị cấu hình trên host, nên không áp dụng được.
+   - **Trade-off:** nếu làm được thì giữ được WARP cho các việc khác, nhưng phải cấu hình lại trên mỗi máy chạy lab.
+3. **Công cụ `transfer_snapshot` (đã xây dựng):**
+   - `capture` lấy snapshot trên một máy có mạng. `archive` kiểm tra từng hàng rồi ghi vào outbox của lab, và collector phát snapshot đó vào Kafka ở lần chạy sau.
+   - **Trade-off:** dùng được cả khi lab không ra được Internet, nhưng phải làm thủ công và không bù được dữ liệu đã lỡ.
+4. **Tắt WARP trên host (đã thử, chọn):**
+   - **Trade-off:** khôi phục ngay, nhưng phụ thuộc vào việc người dùng host không bật lại.
 
 #### Final Solution
 
-- **Khôi phục:** tắt WARP. Collector chạy lại ngay ở lần lịch kế tiếp và `/freshnessz` trả `fresh` (snapshot mới 184 giây).
-- **Phát hiện sớm:** thêm endpoint `/freshnessz` (HTTP 503 khi snapshot cũ hơn ngưỡng) và CronJob `airtraffic-freshness` chạy 5 phút một lần, nên lỗi hiện ngay thành Job thất bại trên Headlamp.
-- **Ngưỡng theo độ trễ thiết kế:** ngưỡng ban đầu 600 giây gây báo động giả khi batch analytics (driver và 2 executor) chiếm CPU của node compute. Đo bằng `kubectl logs --timestamps` cho thấy khoảng cách giữa hai lần công bố là 3,5–7 phút: thời gian xử lý cộng 120 giây chờ. Cộng thêm 2 phút thu và khoảng 1 phút của stream, độ trễ đầu-cuối có thể lên 9–10 phút, nên ngưỡng được nâng lên 900 giây (`--freshness-limit 900`).
-- **Không đốt quota:** collector luôn phát phần tồn đọng trước khi gọi API mới ([state_outbox.py:29-34](../src/airtraffic/ingestion/state_outbox.py#L29-L34)). Khi gặp HTTP 429 thì chờ theo `X-Rate-Limit-Retry-After-Seconds`.
-- **Ghi lại:** nguyên nhân và quy trình `transfer_snapshot` nằm trong [operations.md](operations.md).
+- **Khôi phục:** tắt WARP. Collector chạy lại ở lần lịch kế tiếp, và `/freshnessz` trả `fresh` với snapshot mới 184 giây.
+- **Cảnh báo:** thêm endpoint `/freshnessz` và CronJob `airtraffic-freshness` chạy 5 phút một lần. Job thất bại sẽ hiện đỏ trên Headlamp.
+- **Ngưỡng theo độ trễ đo được:**
+  - Ngưỡng ban đầu 600 giây gây báo động giả khi batch analytics chiếm CPU của node compute.
+  - `kubectl logs --timestamps` cho thấy khoảng cách giữa hai lần công bố là 3,5–7 phút. Cộng 2 phút thu và khoảng 1 phút stream, độ trễ đầu-cuối có thể tới 9–10 phút.
+  - Ngưỡng được nâng lên **900 giây** (`--freshness-limit 900`).
+- **Không đốt quota:**
+  - Collector phát phần tồn đọng trước khi gọi API mới.
+  - Gặp HTTP 429 thì chờ theo `X-Rate-Limit-Retry-After-Seconds`.
 
 #### Key Takeaways
 
-- Với nguồn không phát lại được, **độ tươi của dữ liệu là chỉ số quan trọng nhất**. Phải kiểm tra nó tự động, không chỉ kiểm tra pod còn chạy.
+- Với nguồn không phát lại được, **độ tươi là chỉ số quan trọng nhất** và phải được kiểm tra tự động.
+- Ngưỡng cảnh báo phải dựa trên độ trễ đo được của cả pipeline. Ngưỡng quá chặt tạo báo động giả, và người vận hành sẽ quen bỏ qua cảnh báo.
 - Lỗi mạng của VM có thể bắt nguồn từ máy host. Cần kiểm tra theo từng tầng: pod, node, host, Internet.
-- Ngưỡng cảnh báo phải dựa trên **độ trễ đo được của cả pipeline**. Ngưỡng quá chặt tạo báo động giả, và người vận hành sẽ quen bỏ qua cảnh báo.
-- Outbox giúp tách việc "lấy dữ liệu" khỏi việc "phát dữ liệu", nên có thể nhập snapshot thủ công mà không phải sửa pipeline.
 
-### Lesson 3: At-least-once delivery và đảm bảo exactly-once từ đầu đến cuối
+### Lesson 3: Trùng lặp và exactly-once từ nguồn tới Silver
+
+*Nhóm: Data Ingestion (duplicates, versioning), Stream Processing (exactly-once).*
 
 #### Problem Description
 
-- **Bối cảnh:** collector là CronJob có thể bị dừng bất kỳ lúc nào (deadline 110 giây, node khởi động lại). Kafka producer có retry.
-- **Thách thức:** có ba điểm gây trùng hoặc mất dữ liệu:
+- **Context and background:** collector là CronJob có thể bị dừng bất kỳ lúc nào, vì deadline 110 giây hoặc vì node khởi động lại. Kafka producer có retry. Stream có thể khởi động lại giữa một micro-batch.
+- **Challenges encountered:** có ba điểm gây trùng hoặc mất dữ liệu:
   - mất snapshot nếu Kafka lỗi đúng lúc gửi;
   - gửi lặp nếu tiến trình chết sau khi Kafka ACK nhưng trước khi ghi receipt;
   - xử lý lặp nếu stream khởi động lại giữa một micro-batch.
-- **Ảnh hưởng:** đếm sai số máy bay, do đếm trùng hoặc thiếu cửa sổ. Người dùng không phát hiện được sai số này.
+
+  Ngoài ra, OpenSky đôi khi trả cùng `time` nhưng nội dung khác, tức là cùng phiên bản thời gian mà dữ liệu đã đổi.
+- **System impact:** đếm sai số máy bay, và người dùng không nhìn ra sai số này.
 
 #### Approaches Tried
 
-1. **Gửi thẳng từ API vào Kafka:** đơn giản, nhưng mất snapshot khi Kafka lỗi và không có bản gốc để tính lại.
-2. **Kafka transaction:** đảm bảo mạnh hơn, nhưng thư viện `kafka-python` hỗ trợ hạn chế, và vẫn không giải quyết việc lưu bản gốc.
-3. **Outbox + ID tất định + dedup có watermark:** lưu trước, gửi sau, chấp nhận gửi lặp và loại bỏ ở consumer.
+1. **Gửi thẳng từ API vào Kafka (cân nhắc):**
+   - **Trade-off:** đơn giản nhất, nhưng mất snapshot khi Kafka lỗi và không có bản gốc để tính lại.
+2. **Kafka transaction (cân nhắc):**
+   - **Trade-off:** đảm bảo mạnh ở phía producer, nhưng `kafka-python` hỗ trợ hạn chế, và vẫn không có bản lưu gốc.
+3. **Outbox + ID tất định + dedup có watermark (đã triển khai):**
+   - **Trade-off:** chấp nhận gửi lặp và loại bỏ ở consumer. Thêm một lần ghi MinIO cho mỗi snapshot và một state dedup trong stream.
 
 #### Final Solution
 
-- **Collector:**
-  - Lưu snapshot vào MinIO và đọc lại để xác minh sha256.
-  - Gửi với `acks=all`, `enable_idempotence=True`, `max_in_flight_requests_per_connection=1` ([kafka.py](../src/airtraffic/ingestion/kafka.py)).
-  - Chỉ ghi receipt sau khi mọi message đã được ACK.
-- **`observation_id`:** sha256 của vùng, thời điểm snapshot và nội dung hàng nguồn ([opensky_api.py:105-107](../src/airtraffic/ingestion/opensky_api.py#L105-L107)). Cùng một bản ghi luôn có cùng ID, dù được gửi bao nhiêu lần. ID cũng là key của Kafka, nên các bản lặp rơi vào cùng partition.
-- **Stream:**
-  - `dropDuplicatesWithinWatermark(['observation_id'])` với watermark 10 phút, nên state được dọn và không phình ra.
-  - Checkpoint giữ offset và state.
-  - File sink ghi `_spark_metadata` theo batch, nên batch chạy lại không tạo file trùng.
-- **Sink `foreachBatch`:** ghi theo `batch_id` và bỏ qua batch đã có `_SUCCESS`.
-- **Kiểm chứng:** gửi mọi event 2 lần, rồi khởi động lại và gửi lại event cũ. Số dòng Silver vẫn bằng số ID duy nhất (mục 3.6).
+**Collector** lưu trước, gửi sau:
+- Lưu snapshot vào MinIO và đọc lại để xác minh sha256.
+- Gửi với `acks=all`, `enable_idempotence=True`, `max_in_flight_requests_per_connection=1`.
+- Chỉ ghi receipt sau khi mọi message đã được ACK.
+
+```python
+def collect_once(client, producer, box, topic, store):
+    recovered = publish_pending(store, producer, topic)   # phát tồn đọng trước; Kafka lỗi thì dừng, không gọi API
+    snapshot = client.snapshot(box)
+    store.save(snapshot, box, time.time())                # outbox: lưu + checksum
+    return recovered + publish_pending(store, producer, topic)   # receipt chỉ ghi sau ACK
+```
+
+**`observation_id`** là sha256 của vùng, thời điểm snapshot và nội dung hàng nguồn
+([opensky_api.py:105-107](../src/airtraffic/ingestion/opensky_api.py#L105-L107)):
+- Gửi lại bao nhiêu lần thì vẫn cùng một ID.
+- Nội dung đổi dưới cùng một `time` thì ra ID mới, nên phiên bản dữ liệu được giữ lại.
+- ID cũng là key Kafka, nên các bản lặp rơi vào cùng một partition.
+
+**Stream:**
+- `dropDuplicatesWithinWatermark(['observation_id'])` với watermark 10 phút.
+- Checkpoint giữ offset và state.
+- File sink ghi `_spark_metadata` theo batch.
+- Sink `foreachBatch` bỏ qua `batch_id` đã có `_SUCCESS`.
+
+**Kết quả:** bài kiểm thử trên cụm gửi mọi event 2 lần, rồi khởi động lại và gửi lại event cũ. Số dòng Silver vẫn bằng số ID duy nhất, trên 17.192 observation thật.
 
 #### Key Takeaways
 
-- Exactly-once trong thực tế là **at-least-once cộng với xử lý idempotent**. Cần một ID tất định gắn với nội dung, không phải ID ngẫu nhiên.
-- Watermark vừa quyết định độ trễ chấp nhận được, vừa quyết định kích thước state. Nên đo `numRowsTotal` của state operator để chọn giá trị.
+- Exactly-once trong thực tế là **at-least-once cộng với xử lý idempotent**. Cần ID tất định gắn với nội dung, không dùng ID ngẫu nhiên.
+- Watermark vừa quyết định độ trễ chấp nhận được, vừa quyết định kích thước state. Trên cụm, state dedup chỉ khoảng 83 dòng (27 KB).
 - Phải đọc file sink qua `_spark_metadata`. Đọc thẳng thư mục có thể gặp file của batch chưa commit.
 
 ### Lesson 4: Dữ liệu đến trễ, watermark và vai trò của batch layer
 
+*Nhóm: Data Ingestion (late-arriving data), Stream Processing (windowing, state).*
+
 #### Problem Description
 
-- **Bối cảnh:** event time là thời điểm snapshot. Gold đếm máy bay theo cửa sổ 5 phút và chỉ ghi cửa sổ khi watermark đã vượt qua nó (output mode `append`).
-- **Thách thức:**
+- **Context and background:** event time là thời điểm snapshot. Gold đếm máy bay theo cửa sổ 5 phút và chỉ ghi cửa sổ khi watermark đã vượt qua nó.
+- **Challenges encountered:**
   - Watermark nhỏ thì cửa sổ chốt sớm nhưng bỏ sót bản ghi đến trễ.
-  - Watermark lớn thì giữ nhiều state hơn, và dashboard chờ lâu hơn mới có số liệu.
-  - Dữ liệu nhập thủ công bằng `transfer_snapshot` sau sự cố có thể trễ hàng giờ.
-- **Ảnh hưởng:** số liệu của stream có thể thiếu so với thực tế, và không có cách sửa nếu chỉ có stream.
+  - Watermark lớn thì giữ nhiều state hơn và dashboard chờ lâu hơn.
+  - Snapshot nhập thủ công bằng `transfer_snapshot` có thể trễ hàng giờ.
+- **System impact:** nếu chỉ có stream thì số liệu có thể thiếu so với thực tế mà không có cách sửa.
 
 #### Approaches Tried
 
-1. **Tăng watermark lên 30 phút:** vẫn không bao được dữ liệu trễ hàng giờ, lại tăng state và độ trễ của Gold.
-2. **Output mode `update`:** cho số liệu tạm thời của cửa sổ đang mở. Phù hợp cho hiển thị nhanh, nhưng sink phải xử lý việc ghi đè, và dữ liệu quá watermark vẫn bị loại.
-3. **Batch layer tính lại từ snapshot gốc rồi gộp ở serving:** đúng mô hình Lambda.
+1. **Tăng watermark (cân nhắc):**
+   - Code cho chọn 5, 10 hoặc 30 phút qua `--watermark`.
+   - **Trade-off:** 30 phút vẫn không bao được dữ liệu trễ hàng giờ, lại làm state và độ trễ của Gold tăng gấp ba.
+2. **Output mode `update` (đã thử trên dữ liệu thật):**
+   - Lần chạy đầu cho 5.975 dòng so với 5.966 cửa sổ Gold. Lần chạy sau 5 phút chỉ có 10 dòng, đều của cửa sổ còn mở.
+   - **Trade-off:** có số liệu tạm thời sớm, nhưng một cửa sổ bị ghi nhiều lần nên sink phải xử lý ghi đè. Dữ liệu quá watermark vẫn bị loại.
+3. **Batch layer tính lại từ snapshot gốc và gộp ở serving (đã triển khai):**
+   - **Trade-off:** có thêm một đường xử lý cần giữ nhất quán với stream, nhưng sửa được mọi dữ liệu trễ trong 24 giờ.
 
 #### Final Solution
 
-- **Giữ stream gọn:** watermark 10 phút, có thể chọn 5, 10 hoặc 30 phút qua `--watermark`.
+- **Stream:** giữ watermark 10 phút. Gold phục vụ dashboard dùng `append`, và `updates` là stage tùy chọn.
 - **Batch layer `airtraffic-history`:**
   - Chạy 15 phút một lần, đọc snapshot gốc và xác minh checksum.
   - Chuẩn hóa bằng cùng code với stream, dedup theo `observation_id`.
   - Chỉ tính các cửa sổ đã đóng trong 24 giờ, rồi ghi `coverage = [start, end)`.
-- **Publisher:** dùng `merge_density` ([history.py:23-30](../src/airtraffic/serving/history.py#L23-L30)). Broadcast `coverage`, `left_anti` để bỏ các cửa sổ stream đã được batch phủ, rồi `unionByName` với số liệu batch, kèm cột `density_source`.
+- **Publisher:** `merge_density` dùng broadcast `coverage` và `left_anti` để bỏ các cửa sổ stream đã được batch phủ, rồi `unionByName` với số liệu batch, kèm cột `density_source`.
 - **Kiểm chứng:**
   - Integration test với snapshot ở các thời điểm 250, 310, 420, 610, 720, 905 cho coverage `[300, 900)`. Cửa sổ 300 và 600 lấy từ batch, cửa sổ 900 lấy từ stream.
   - Trên cụm, API trả về cả hai nguồn.
 
 #### Key Takeaways
 
-- Watermark là một **đánh đổi**, không phải một giá trị đúng tuyệt đối. Kiến trúc nên có đường sửa cho dữ liệu trễ hơn watermark.
-- Lambda đáng làm khi nguồn không phát lại được và cần số liệu cuối cùng chính xác. Batch đọc từ dữ liệu gốc bất biến, không đọc từ đầu ra của stream.
+- Watermark là một **đánh đổi** giữa độ đầy đủ, độ trễ và bộ nhớ. Kiến trúc cần có đường sửa cho dữ liệu trễ hơn watermark.
+- Lambda đáng làm khi nguồn không phát lại được. Batch phải đọc từ dữ liệu gốc bất biến, không đọc từ đầu ra của stream.
 - Dùng chung code chuẩn hóa và có test so sánh Gold với batch, để hai lớp không lệch nhau.
 
-### Lesson 5: Tích tụ file nhỏ và run cũ trên object storage
+### Lesson 5: Tổ chức lưu trữ: định dạng, nén, hot/cold và file nhỏ
+
+*Nhóm: Data Storage (storage formats, partitioning, compression, hot/cold data).*
 
 #### Problem Description
 
-- **Bối cảnh:** history và analytics chạy mỗi 15 phút, mỗi lần ghi một thư mục run mới (để publisher luôn đọc được run hoàn tất gần nhất). Stream ghi file Parquet mỗi micro-batch 30 giây.
-- **Thách thức:**
-  - Sau khoảng 10 ngày có **193 run history và 685 run analytics**, chiếm khoảng 395 MB, phần lớn là run cũ không còn dùng.
+- **Context and background:** cùng một dữ liệu đi qua nhiều nơi lưu: snapshot JSON, Kafka, Parquet trên MinIO, MongoDB. History và analytics mỗi 15 phút ghi một thư mục run mới. Stream ghi file Parquet mỗi micro-batch 30 giây.
+- **Challenges encountered:**
+  - Sau khoảng 10 ngày có **193 run history và 685 run analytics** (khoảng 395 MB), phần lớn không còn dùng.
   - Lớp stream có 7.222 file ở Bronze, 11.973 ở Silver, 7.630 ở Gold.
-  - `_spark_metadata` của Silver đã 31 MB.
-- **Ảnh hưởng:**
-  - Mỗi lần publisher tìm run mới nhất phải liệt kê hàng trăm thư mục.
-  - Đĩa PV 20 GiB sẽ đầy theo thời gian.
-  - File nhỏ làm chậm việc đọc và tăng metadata của Spark.
+- **System impact:**
+  - Publisher phải liệt kê hàng trăm thư mục mỗi chu kỳ.
+  - PV 20 GiB sẽ đầy dần.
+  - File nhỏ làm tăng metadata và làm chậm việc đọc.
 
 #### Approaches Tried
 
-1. **Xóa tay định kỳ:** dễ quên và dễ xóa nhầm run đang được phục vụ.
-2. **Lifecycle rule của MinIO theo tuổi object:** không biết run nào hoàn tất, và có thể xóa mất run mới nhất khi job ngừng chạy lâu.
-3. **Tự dọn trong job sau khi ghi thành công:** biết chính xác run nào đã có `_SUCCESS`.
+1. **Chọn định dạng theo vai trò (đã triển khai):**
+   - JSON cho snapshot gốc, vì giữ nguyên byte để kiểm tra checksum.
+   - Kafka nén gzip.
+   - Parquet (cột, nén snappy mặc định) cho mọi lớp phân tích.
+   - MongoDB cho dữ liệu phục vụ.
+   - **Trade-off:** JSON tốn chỗ hơn Parquet nhưng là bằng chứng bất biến của nguồn. Parquet đọc nhanh theo cột nhưng không sửa được từng dòng.
+2. **Phân tầng hot/cold (đã triển khai):**
+   - Hot: MongoDB, mỗi generation chỉ chứa 24 giờ gần nhất.
+   - Warm: Kafka giữ 7 ngày.
+   - Cold: MinIO giữ snapshot gốc vô thời hạn.
+   - **Trade-off:** truy vấn ngoài 24 giờ phải chạy Spark trên MinIO thay vì đọc MongoDB.
+3. **Lifecycle rule của MinIO theo tuổi object (cân nhắc):**
+   - **Trade-off:** không cần code, nhưng không biết run nào hoàn tất và có thể xóa mất run mới nhất khi job ngừng lâu.
+4. **Tự dọn trong job sau khi ghi thành công (đã triển khai):**
+   - **Trade-off:** phải viết và test code xóa, nhưng biết chính xác run nào an toàn để xóa.
 
 #### Final Solution
 
 - **`prune_runs`** ([spark_files.py:24](../src/airtraffic/storage/spark_files.py#L24)), được gọi sau mỗi run thành công:
-  - Giữ `--keep-runs` (mặc định 4) run có `_SUCCESS` mới nhất, sắp theo thời điểm ghi marker.
+  - Giữ `--keep-runs` (mặc định 4) run có `_SUCCESS` mới nhất.
   - Xóa run dở dang không có ghi mới trong 1 giờ.
-  - Chỉ đụng tới thư mục có tiền tố `history-` hoặc `recent-`.
-  - Lỗi khi dọn chỉ được ghi log, không làm hỏng job.
-- **Kết quả:** lần chạy đầu xóa 193 + 685 run, dung lượng từ khoảng 395 MB còn **1,5 MB**.
-- **Test:** `test_history` kiểm tra rằng với `keep=2`, run mới nhất được giữ, run cũ và run dở dang bị xóa, còn thư mục khác tiền tố thì không bị đụng tới.
-- **Lớp stream:** file nhỏ ở đây là việc tiếp theo. Có thể tăng trigger, chạy compaction định kỳ, hoặc chuyển sang định dạng bảng có `OPTIMIZE` như Delta Lake hay Iceberg.
+  - Chỉ đụng tới tiền tố `history-` hoặc `recent-`.
+  - Lỗi khi dọn chỉ được ghi log.
+- **Kết quả:** lần chạy đầu xóa 193 + 685 run, dung lượng từ khoảng 395 MB còn **1,5 MB**. `test_history` kiểm tra rằng run mới nhất được giữ, run cũ và run dở dang bị xóa, thư mục khác tiền tố không bị đụng.
+- **Kết quả batch:** phân vùng theo `event_date`. Cách đọc có pruning ở Lesson 6.
+- **File nhỏ của stream:** chưa xử lý. Hướng tiếp theo là compaction định kỳ, hoặc chuyển sang Delta Lake hay Iceberg (có `OPTIMIZE`).
 
 #### Key Takeaways
 
-- Mô hình "mỗi run một thư mục mới + `_SUCCESS`" cho công bố nguyên tử, nhưng **luôn cần chính sách giữ lại** đi kèm.
-- Thao tác xóa phải bị giới hạn chặt: chỉ một tiền tố, chỉ run đã hoàn tất, có thời gian ân hạn cho run đang ghi.
+- Mỗi lớp lưu trữ nên có định dạng và thời gian giữ riêng: bằng chứng gốc giữ lâu, dữ liệu phục vụ giữ ngắn.
+- Mô hình "mỗi run một thư mục + `_SUCCESS`" cho công bố nguyên tử, nhưng luôn cần chính sách giữ lại đi kèm. Thao tác xóa phải bị giới hạn chặt.
 - File sink của Structured Streaming không tự gộp file. Với stream chạy lâu, nên tính compaction hoặc table format ngay từ thiết kế.
 
-### Lesson 6: Lệch giữa code trên cụm và code trong repo
+### Lesson 6: Phân vùng có nhưng partition pruning không có tác dụng
+
+*Nhóm: Performance Optimization (query optimization, execution plans), Data Processing (partition tuning).*
 
 #### Problem Description
 
-- **Bối cảnh:** trong quá trình phát triển, có lúc code mới được đưa lên cụm bằng ConfigMap chứa `application.tgz`, mount đè lên code trong image để thử nhanh.
-- **Thách thức:**
-  - Khi kiểm tra cụm, API và publisher đang chạy code có `/freshnessz`, lớp history và merge batch/stream. Trong khi đó repo **không có** 13 file mới và có 14 file khác với bản trên cụm.
-  - ConfigMap đó là bản duy nhất của phần code này.
-- **Ảnh hưởng:**
-  - Không tái tạo được hệ thống từ repo.
-  - Một lần `kubectl apply` từ repo sẽ âm thầm xóa tính năng đang chạy.
-  - Rebuild image sẽ làm mất code.
+- **Context and background:** batch 24 giờ ghi `movement` và 5 dataset khác bằng `partitionBy('event_date')`. Publisher đọc `movement` mỗi chu kỳ để lấy các điểm trong `hours` giờ gần nhất.
+- **Challenges encountered:** khi rà lại plan thực thi, `FileScan` của publisher có `PartitionFilters: []`. Bộ lọc chỉ dùng `snapshot_time`, và Spark không suy ra được điều kiện trên cột phân vùng `event_date` từ đó.
+- **System impact:** mỗi chu kỳ đều quét mọi phân vùng. Run hiện tại chỉ có 2 ngày nên chưa chậm thấy rõ, nhưng chi phí sẽ tăng tuyến tính nếu khoảng phân tích dài hơn.
 
 #### Approaches Tried
 
-1. **Viết lại các tính năng từ đầu theo hành vi quan sát được:** tốn thời gian và dễ sai khác.
-2. **Tiếp tục dùng ConfigMap:** nhanh, nhưng ConfigMap giới hạn 1 MiB, không có lịch sử và không qua review.
-3. **Lấy lại code từ ConfigMap, đưa vào repo, build image và bỏ ConfigMap.**
+1. **Giữ nguyên, chỉ lọc theo `snapshot_time` (trạng thái ban đầu):**
+   - **Trade-off:** code gọn, Parquet vẫn đẩy được bộ lọc xuống row group (`PushedFilters`), nhưng vẫn phải mở mọi file.
+2. **Đọc thẳng đường dẫn phân vùng `movement/event_date=...` (cân nhắc):**
+   - **Trade-off:** chắc chắn chỉ đọc đúng ngày, nhưng mất cột phân vùng, phải tự liệt kê ngày, và dễ sai ở ranh giới nửa đêm.
+3. **Thêm vế lọc tương đương trên cột phân vùng (đã triển khai):**
+   - **Trade-off:** thêm một điều kiện thừa về mặt logic, nhưng Spark tự prune và kết quả không đổi.
 
 #### Final Solution
 
-- **Đưa code về repo:** giải nén `application.tgz` từ ConfigMap, so sánh với repo, đưa 13 file mới và 14 file sửa vào `src/airtraffic/`, chuẩn hóa line ending theo cấu hình Git.
-- **Thêm test:** viết test cho phần code mới (`test_opensky_history`, `test_history`, `test_milestone`), chạy trong image.
-- **Thay ConfigMap bằng image:** rebuild 3 image, nạp vào containerd của hai worker và so khớp digest. Sau đó khởi động lại các thành phần, kiểm tra `/readyz`, `/api/overview`, rồi xóa ConfigMap code cũ.
-- **Kiểm tra trước khi apply:** chạy `kubectl diff` để xác nhận chỉ có thay đổi mong muốn. Nhờ bước này mà sau đó phát hiện được việc apply cả `pipeline.yaml` sẽ tạm dừng collector, và đã tránh được.
+- **Sửa:** hàm `recent_movement` lọc `event_date >= to_date(cutoff)` cùng với `snapshot_time >= cutoff` (code ở mục 3.2 phần 4). Session dùng múi giờ UTC, giống lúc ghi.
+- **Kiểm chứng trên cụm:** plan có `PartitionFilters: [isnotnull(event_date), (event_date >= 2026-12-12)]`. Với 3 giờ gần nhất, Spark chỉ đọc 1 trên 2 phân vùng.
+- **Chống tái diễn:** `test_serving_lake` tạo dữ liệu 2 ngày, rồi kiểm tra plan phải có `PartitionFilters` theo `event_date` và kết quả đúng 18 dòng.
+
+#### Key Takeaways
+
+- Phân vùng chỉ có ích khi **truy vấn lọc trực tiếp trên cột phân vùng**. Phải kiểm tra bằng plan thực thi, không suy đoán.
+- Đưa điều kiện kiểm tra plan vào test, để tối ưu không bị mất khi người khác sửa code.
+
+### Lesson 7: Tối ưu nhiều join bằng bucketing
+
+*Nhóm: Performance Optimization, Data Processing (job optimization).*
+
+#### Problem Description
+
+- **Context and background:** phân tích đồ thị cần join bảng cạnh `(src, dst, transitions)` với số liệu hoạt động của ô **hai lần**, cho đầu `src` và đầu `dst`. Executor chỉ có 768 MB heap.
+- **Challenges encountered:** mỗi sort-merge join phải shuffle cả hai phía theo khóa. Hai join trên hai khóa khác nhau tạo nhiều lần trao đổi dữ liệu giữa các executor.
+- **System impact:** thời gian chạy và lưu lượng mạng tăng theo dữ liệu, dễ tràn `emptyDir` 2 GiB khi shuffle.
+
+#### Approaches Tried
+
+1. **Broadcast join (cân nhắc):**
+   - **Trade-off:** không shuffle khi bảng hoạt động nhỏ, nhưng không mở rộng được khi ô lưới mịn hơn, và tốn bộ nhớ driver.
+2. **`repartition` theo khóa trước khi join (cân nhắc):**
+   - **Trade-off:** chủ động được số partition, nhưng vẫn shuffle ở mỗi lần chạy.
+3. **Bucketing và so sánh trên plan thực thi (đã thử):**
+   - **Trade-off:** tốn thêm một lần ghi bảng có bucket, nhưng các lần join sau không phải shuffle phía đã bucket.
+
+#### Final Solution
+
+- **Ghi bảng có bucket:** bảng cạnh `bucketBy(n, 'src').sortBy('src')`, bảng hoạt động `bucketBy(n, 'cell')`, lưu bằng `saveAsTable` để giữ metadata bucket.
+- **So sánh công bằng:** ép sort-merge join bằng hint `merge` cho cả bản có và không có bucket.
+- **Đo trên plan:** đếm `Exchange hashpartitioning` và `Bucketed: true`, và kiểm tra tổng của hai cách phải bằng nhau.
+- **Kết quả trên dữ liệu 29/11–06/12 (12.742 vị trí):** có bucket cần **1 shuffle**, không bucket cần **4**. Shuffle còn lại nằm ở join thứ hai theo `dst`, vì bảng cạnh chỉ bucket theo `src`.
+
+#### Key Takeaways
+
+- Bucketing có lợi khi cùng một khóa join được dùng lặp lại. Chi phí ghi bucket một lần được bù qua nhiều lần đọc.
+- Bucket chỉ bỏ được shuffle cho khóa đã bucket. Muốn bỏ thêm shuffle ở join thứ hai thì phải có thêm một bản bucket theo `dst`, tức là đổi dung lượng lấy thời gian.
+
+### Lesson 8: Tranh chấp tài nguyên trên cụm nhỏ và lập kế hoạch mở rộng
+
+*Nhóm: Scaling (horizontal vs vertical, resource planning), Performance Optimization (resource allocation, bottlenecks).*
+
+#### Problem Description
+
+- **Context and background:** node compute có 4 vCPU và khoảng 8 GB RAM, chạy cùng lúc:
+  - stream (request 1 CPU, giới hạn 2 CPU / 3 GiB);
+  - publisher;
+  - API;
+  - collector mỗi 2 phút;
+  - history mỗi 15 phút;
+  - batch analytics mỗi 15 phút (driver và 2 executor).
+- **Challenges encountered:**
+  - Tổng CPU request lên tới **80%** của node, tổng giới hạn **175%**.
+  - Khi analytics và một Job kiểm chứng chạy cùng lúc, pod history bị `FailedScheduling: Insufficient cpu`.
+  - Độ trễ công bố tăng tới mức `/freshnessz` vượt 600 giây.
+- **System impact:** job bị dời lịch, dashboard trễ, và có báo động giả.
+
+#### Approaches Tried
+
+1. **Mở rộng dọc trong một pod: Spark `local[2]` (đã triển khai cho stream và publisher):**
+   - **Trade-off:** đơn giản, không có chi phí điều phối executor, nhưng bị giới hạn bởi một node và một JVM.
+2. **Mở rộng ngang bằng Spark on Kubernetes: driver và 2 executor, anti-affinity rải ra 2 worker (đã thử):**
+   - So sánh với `local[2]` trên cùng 4.949 observation: 6 bảng khớp từng dòng, hai executor chạy 22 và 45 task.
+   - **Trade-off:** dùng được CPU của cả hai worker, nhưng tốn thời gian tạo pod executor và chịu shuffle qua mạng.
+3. **Giảm chu kỳ publisher xuống 30 giây (cân nhắc):**
+   - **Trade-off:** dữ liệu tươi hơn, nhưng publisher chiếm CPU gần như liên tục, làm tranh chấp nặng hơn.
+4. **Đặt ngưỡng theo độ trễ đo được (đã triển khai):** nâng `/freshnessz` lên 900 giây.
+
+#### Final Solution
+
+- **Phân việc theo đặc điểm tải:**
+  - Tải liên tục, nhỏ (stream, publisher) chạy `local[2]` với request và limit rõ ràng.
+  - Tải theo đợt, nặng hơn (analytics) chạy executor rải trên hai worker.
+  - Thành phần có trạng thái ghim vào node `data`.
+- **Không chạy chồng:** CronJob dùng `concurrencyPolicy: Forbid` và `activeDeadlineSeconds`, để job chậm không chồng lên lần chạy sau.
+- **Ngưỡng cảnh báo:** đặt bằng tổng độ trễ thiết kế cộng biên an toàn: thu 2 phút, stream khoảng 1 phút, publisher 3,5–7 phút.
+- **Kế hoạch mở rộng:** thêm worker compute rồi tăng `spark.executor.instances`. Kafka thêm partition và broker. MinIO chuyển sang chế độ phân tán.
+
+#### Key Takeaways
+
+- Trên cụm nhỏ, **CPU request** quyết định pod có được xếp lịch hay không, còn limit chỉ là trần. Cần cộng tổng request của mọi job có thể chạy cùng lúc.
+- Chọn ngang hay dọc theo dạng tải: stream nhỏ và liên tục hợp với dọc, batch theo đợt hợp với ngang.
+- Kiểm chứng mở rộng ngang bằng cách so kết quả `local` với kết quả nhiều executor trên cùng đầu vào.
+
+### Lesson 9: Tích hợp dịch vụ và xử lý lỗi giữa các thành phần
+
+*Nhóm: System Integration (service discovery, error handling, circuit breaker, load balancing).*
+
+#### Problem Description
+
+- **Context and background:** các thành phần tìm nhau bằng DNS của Kubernetes (`kafka.airtraffic.svc.cluster.local:9092`, `minio...:9000`, `mongo:27017`). MongoDB dùng headless Service trỏ thẳng vào pod `mongo-0`.
+- **Challenges encountered:**
+  - Khi rollout MongoDB, pod `mongo-0` khởi động lại. Trong lúc đó tên `mongo` không phân giải được, vì headless Service không có endpoint sẵn sàng.
+  - Publisher gặp lỗi DNS và **khởi động lại 2 lần**.
+  - Collector có thể gặp Kafka lỗi giữa lúc gửi.
+- **System impact:** nếu không có biện pháp, lỗi của một dịch vụ sẽ lan sang các dịch vụ khác: API đọc phải dữ liệu ghi dở, collector đốt quota API khi Kafka đang lỗi.
+
+#### Approaches Tried
+
+1. **Để Kubernetes khởi động lại tiến trình lỗi (đã xảy ra thực tế):**
+   - **Trade-off:** không cần code, và publisher tự hồi phục khi `mongo-0` sẵn sàng, nhưng có log lỗi và chu kỳ công bố bị lỡ.
+2. **Retry có backoff trong code publisher (cân nhắc):**
+   - **Trade-off:** ít restart hơn, nhưng làm chậm việc phát hiện lỗi thật và trùng lặp với cơ chế restart của Kubernetes.
+3. **Công bố nguyên tử và cầu dao ở collector (đã triển khai):**
+   - **Trade-off:** phải ghi đủ một generation trước khi chuyển con trỏ, nên MongoDB tạm thời chứa hai bản dữ liệu.
+
+#### Final Solution
+
+- **Service discovery:** mọi endpoint lấy từ ConfigMap theo tên DNS, không dùng IP của pod. Pod đổi IP khi khởi động lại mà không phải sửa cấu hình.
+- **Công bố nguyên tử:**
+  - Publisher ghi đủ generation mới, kiểm tra giới hạn 20.000 dòng, rồi mới cập nhật `publications/active`.
+  - Lỗi ở bất kỳ bước nào thì API vẫn phục vụ generation cũ, dashboard không thấy dữ liệu dở.
+- **Kiểu circuit breaker ở collector:**
+  - Phần tồn đọng được phát trước. Nếu Kafka lỗi, lần chạy dừng **trước khi gọi API**, nên không mất thêm quota.
+  - Lần lịch kế tiếp sau 2 phút là lần thử lại.
+  - Với OpenSky, HTTP 429 thì chờ theo header `X-Rate-Limit-Retry-After-Seconds`.
+- **API báo trạng thái rõ ràng:** `/readyz` trả 503 khi chưa đọc được publication, nên Kubernetes không chuyển request tới pod chưa sẵn sàng. Tham số sai trả 400.
+- **Cân bằng tải:** Kafka chia theo key `observation_id` vào 3 partition. Service của Kubernetes cân bằng giữa các pod. Executor Spark được rải trên hai worker.
+- **Kết quả:** trong lần rollout MongoDB, publisher tự hồi phục sau 2 lần restart, và API không trả dữ liệu dở.
+
+#### Key Takeaways
+
+- Headless Service không có endpoint khi pod chưa sẵn sàng. Client của dịch vụ có trạng thái phải chịu được lỗi phân giải tên.
+- Mẫu "ghi đủ rồi chuyển con trỏ" là cách đơn giản để tách lỗi phía ghi khỏi phía đọc.
+- Với nguồn trả phí theo quota, phải kiểm tra đầu ra (Kafka) trước khi lấy dữ liệu mới. Đó là một dạng circuit breaker.
+
+### Lesson 10: Kiểm tra chất lượng dữ liệu và chiến lược kiểm thử
+
+*Nhóm: Data Quality & Testing, Data Ingestion (data quality).*
+
+#### Problem Description
+
+- **Context and background:** dữ liệu ADS-B có vị trí null, `time_position` cũ, ICAO24 sai định dạng, và message có thể hỏng. Test cần PySpark, fastavro, MinIO SDK và cả dịch vụ Kafka, MinIO.
+- **Challenges encountered:**
+  - Trên máy Windows của nhóm, 5 module test lỗi ngay khi import vì thiếu `pyspark`, `fastavro`, `minio`.
+  - `test_configuration` chỉ chạy được qua `spark-submit`.
+  - Khi viết `test_milestone`: đặt `spark.sql.warehouse.dir` sau khi session đã tạo thì báo lỗi, vì đây là cấu hình tĩnh. Số ô và số cạnh kỳ vọng ban đầu cũng sai.
+  - `test_state_stream` cần Kafka và MinIO thật.
+- **System impact:** test không chạy được thì không tin được kết quả. Dữ liệu bẩn lọt qua sẽ làm sai mật độ và tốc độ.
+
+#### Approaches Tried
+
+1. **Cài đủ thư viện trên từng máy phát triển (cân nhắc):**
+   - **Trade-off:** chạy nhanh tại chỗ, nhưng mỗi máy một môi trường và dễ lệch phiên bản với cụm.
+2. **Chạy test trong chính image runtime (đã triển khai, `make test-lab`):**
+   - **Trade-off:** chậm hơn vì phải khởi động Spark trong container, nhưng cùng phiên bản Spark, Python và thư viện với cụm.
+3. **Chạy integration test cần dịch vụ như một Job trên cụm (đã thử):**
+   - **Trade-off:** dùng Kafka và MinIO thật, nhưng phải ghi vào output root riêng để không ảnh hưởng dữ liệu đang chạy.
+
+#### Final Solution
+
+**Chất lượng dữ liệu, kiểm tra ở nhiều tầng:**
+- `validate_snapshot` kiểm tra schema và số trường trước khi lưu.
+- `parse_envelope` đưa message hỏng vào Bronze với `parsed.error`, không làm dừng stream.
+- Chuẩn hóa gắn cờ `invalid_icao24` và `stale_position` (vị trí cũ hơn 15 giây), giá trị ngoài miền thành null.
+- Batch loại đoạn có gap hoặc tốc độ vượt 400 m/s khỏi thống kê tốc độ.
+- Bảng `quality_wide` và `quality_long` theo dõi tỷ lệ từng loại lỗi theo cửa sổ.
+
+**Kiểm thử:**
+- 11 file unit test (34 test OpenSky đạt trong image).
+- 10 file integration test với Spark thật. Một số kiểm tra cả plan thực thi, như `PartitionFilters` và số shuffle khi bucket.
+- `test_state_stream` chạy trên cụm: đạt với 17.192 observation thật, đủ 6 tình huống trùng, hỏng, restart, trễ.
+
+**Sửa các test sai:** bỏ cấu hình tĩnh khỏi `test_milestone`, và tính lại kỳ vọng thành 8 ô và 6 cạnh từ dữ liệu sinh ra.
+
+#### Key Takeaways
+
+- Kiểm tra chất lượng nên **giữ lại bản ghi lỗi kèm lý do** (quarantine) thay vì bỏ đi, để tra lại và đo được tỷ lệ lỗi.
+- Test Spark nên chạy trong cùng image với môi trường thật. Lỗi kiểu "cấu hình tĩnh" chỉ hiện ra khi chạy đúng cách.
+- Integration test có dịch vụ thật nên chạy được trên cụm, với output tách riêng.
+
+### Lesson 11: Code trên cụm lệch với repo
+
+*Nhóm: Security & Governance (change management, auditability).*
+
+#### Problem Description
+
+- **Context and background:** trong quá trình phát triển, code mới từng được đưa lên cụm bằng ConfigMap chứa `application.tgz`, mount đè lên code trong image để thử nhanh.
+- **Challenges encountered:**
+  - API và publisher đang chạy code có `/freshnessz`, lớp history và merge batch/stream, nhưng repo **không có** 13 file mới và có 14 file khác bản trên cụm.
+  - ConfigMap là bản duy nhất của phần code đó.
+- **System impact:**
+  - Không tái tạo được hệ thống từ repo.
+  - Một lần apply từ repo sẽ âm thầm xóa tính năng đang chạy.
+  - Không truy vết được thay đổi nào đang chạy trên cụm.
+
+#### Approaches Tried
+
+1. **Viết lại tính năng theo hành vi quan sát được (cân nhắc):**
+   - **Trade-off:** sạch, nhưng tốn thời gian và dễ sai khác.
+2. **Tiếp tục dùng ConfigMap (cân nhắc):**
+   - **Trade-off:** nhanh, nhưng ConfigMap giới hạn 1 MiB, không có lịch sử và không qua review.
+3. **Lấy lại code từ ConfigMap, đưa vào repo, build image và bỏ ConfigMap (đã triển khai):**
+   - **Trade-off:** phải so sánh và test lại toàn bộ phần code mới.
+
+#### Final Solution
+
+- **Đưa code về repo:** giải nén `application.tgz`, so với repo, đưa 13 file mới và 14 file sửa vào `src/airtraffic/`, chuẩn hóa line ending.
+- **Thêm test:** viết `test_opensky_history`, `test_history`, `test_milestone` và chạy trong image.
+- **Thay ConfigMap bằng image:** rebuild 3 image, nạp vào containerd của hai worker và so khớp digest. Sau đó kiểm tra `/readyz` và `/api/overview`, rồi xóa ConfigMap code.
+- **Quy trình từ đó về sau:**
+  - Mọi thay đổi đi qua commit và image.
+  - Chạy `kubectl diff` trước khi apply.
+  - Image cũ gắn tag `:prev` để quay lại khi cần.
 
 #### Key Takeaways
 
 - Repo phải là nguồn sự thật duy nhất. Image build từ commit cụ thể, không vá code trên cụm.
-- `kubectl diff` trước mọi lần apply là bước rẻ nhưng tránh được nhiều sự cố.
 - Thay đổi chỉ tồn tại trên cụm là nợ kỹ thuật nguy hiểm nhất, vì nó mất đi mà không ai biết.
 
-### Lesson 7: Tối ưu join bằng bucketing trên tài nguyên hạn chế
+### Lesson 12: Phân quyền và truy cập từ xa an toàn
+
+*Nhóm: Security & Governance (access control, encryption, audit logging).*
 
 #### Problem Description
 
-- **Bối cảnh:** phân tích đồ thị chuyển ô cần join bảng cạnh `(src, dst, transitions)` với số liệu hoạt động của ô **hai lần**, một lần cho đầu `src` và một lần cho đầu `dst`. Executor chỉ có 768 MB.
-- **Thách thức:** mỗi sort-merge join phải shuffle cả hai phía theo khóa join. Hai join liên tiếp trên hai khóa khác nhau tạo nhiều lần trao đổi dữ liệu qua mạng giữa các executor.
-- **Ảnh hưởng:** thời gian chạy và lưu lượng mạng tăng theo kích thước dữ liệu, dễ tràn đĩa tạm (emptyDir 2 GiB).
+- **Context and background:** thành viên nhóm cần xem MongoDB bằng Compass, xem dashboard và Headlamp từ máy khác. Mọi Service đều là `ClusterIP`, chỉ truy cập được trong cụm.
+- **Challenges encountered:**
+  - Cần truy cập từ xa mà không mở dịch vụ dữ liệu ra mạng.
+  - Chứng chỉ của API server chỉ có IP `10.77.10.11` và các tên nội bộ, không có IP Tailscale, nên đổi địa chỉ trong kubeconfig sẽ báo lỗi TLS.
+  - Kubeconfig hiện có và token Headlamp đều mang quyền `cluster-admin`.
+- **System impact:** mở sai cách thì MongoDB hoặc toàn bộ cụm bị lộ ra ngoài.
 
 #### Approaches Tried
 
-1. **Broadcast join:** hiệu quả khi bảng hoạt động nhỏ, nhưng không mở rộng được khi số ô tăng (ô lưới mịn hơn) và chiếm bộ nhớ driver.
-2. **Repartition theo khóa trước khi join:** vẫn phải shuffle mỗi lần chạy.
-3. **Bucketing:** ghi bảng một lần với `bucketBy` theo khóa join, để các lần join sau không cần shuffle phía đã bucket.
+1. **NodePort cho MongoDB và dashboard (cân nhắc):**
+   - **Trade-off:** tiện, không cần lệnh nào, nhưng mở cổng dữ liệu ra cả mạng của node.
+2. **SSH tunnel tới node (cân nhắc):**
+   - **Trade-off:** không phải sửa cụm, nhưng phải cấp SSH vào VM, tức là quyền lớn hơn mức cần.
+3. **Tailscale tới control-plane, dùng `kubectl port-forward` qua API server (đã triển khai):**
+   - Kubeconfig dùng `server: https://<IP Tailscale của control-plane>:6443` và `tls-server-name: kubernetes`, nên vẫn kiểm tra chứng chỉ đầy đủ.
+   - **Trade-off:** mỗi người phải giữ một cửa sổ port-forward, nhưng không mở thêm cổng nào và mọi truy cập đi qua xác thực của Kubernetes.
 
 #### Final Solution
 
-- **Ghi bảng có bucket:** bảng cạnh ghi `bucketBy(n, 'src').sortBy('src')`, bảng hoạt động ghi `bucketBy(n, 'cell').sortBy('cell')`, lưu thành bảng Spark (`saveAsTable`) để giữ metadata bucket.
-- **Ép sort-merge join:** dùng hint `merge` để so sánh công bằng giữa bảng có và không có bucket.
-- **Đo trên chính plan thực thi:** đếm `Exchange hashpartitioning`, `SortMergeJoin`, `Bucketed: true` trong plan, và kiểm tra tổng kết quả của hai cách phải bằng nhau ([bucketed_traffic.py:26-48](../src/airtraffic/storage/bucketed_traffic.py#L26-L48)).
-- **Kết quả trên dữ liệu 29/11–06/12:** bản có bucket chỉ cần **1 shuffle**, bản không bucket cần **4**. Shuffle còn lại là ở join thứ hai theo `dst`, vì bảng cạnh chỉ bucket theo `src`. Kết quả hai cách khớp nhau.
+**Phân quyền tối thiểu:**
+- MongoDB có tài khoản `reader` (chỉ đọc, dùng cho API và Compass) và `publisher` (readWrite).
+- Executor Spark dùng ServiceAccount riêng.
+- Pod chạy non-root, `readOnlyRootFilesystem`, bỏ mọi capability.
+
+**Bí mật:**
+- OAuth của OpenSky, khóa MinIO và mật khẩu MongoDB nằm trong Secret, tạo từ file `.env` mà Git bỏ qua.
+- `deploy/k8s/kubeconfig*` cũng được Git bỏ qua.
+- Token Headlamp tạo theo yêu cầu, hết hạn sau 8 giờ.
+
+**Truy vết:**
+- Mỗi observation mang `source_object` (bucket, key, sha256) của snapshot gốc.
+- Receipt ghi lại snapshot nào đã vào topic nào.
+- MongoDB giữ lịch sử generation.
+- Nhờ vậy, mọi số liệu trên dashboard truy ngược được về snapshot nguồn.
+
+**Đã kiểm chứng:** API server trả lời trên IP Tailscale (`/livez` 200). Kubeconfig với `tls-server-name` đọc được pod mà không lỗi TLS.
+
+**Giới hạn còn lại:**
+- MinIO và Kafka trong lab chạy HTTP và PLAINTEXT, chưa mã hóa đường truyền.
+- Kubeconfig dùng để truy cập từ xa vẫn là quyền admin. Nên tạo thêm một tài khoản chỉ được `port-forward` trong namespace `airtraffic`.
 
 #### Key Takeaways
 
-- Bucketing có lợi khi **cùng một khóa join được dùng lặp lại**. Chi phí ghi bucket một lần được bù qua nhiều lần đọc.
-- Bucket chỉ bỏ được shuffle cho khóa đã bucket. Muốn bỏ shuffle cho join thứ hai thì cần thêm một bản bucket theo `dst`, tức là đánh đổi giữa dung lượng và thời gian.
-- Nên chứng minh tối ưu bằng plan thực thi (`executedPlan`) và số liệu đo, không chỉ dựa vào lý thuyết.
+- Ưu tiên đưa người dùng vào trong mạng (VPN, port-forward qua API server) thay vì đưa dịch vụ dữ liệu ra ngoài.
+- Không tắt kiểm tra TLS để "cho chạy được". Dùng `tls-server-name` khớp với tên có trong chứng chỉ.
+- Dữ liệu có checksum và receipt là nền tảng cho audit: biết chính xác số liệu đến từ đâu.
+
+### Lesson 13: Chịu lỗi khi hạ tầng không có nhân bản
+
+*Nhóm: Fault Tolerance (failure recovery, replication, backup), Stream Processing (recovery).*
+
+#### Problem Description
+
+- **Context and background:** Kafka 1 broker (`replication.factor=1`), MinIO 1 instance, MongoDB 1 node, cùng chạy trên một máy vật lý. Máy host khởi động lại ngày 07/12. Stream bị OOM ngày 11/12.
+- **Challenges encountered:** không có bản sao nào để chuyển sang khi một thành phần chết. Dữ liệu nằm trên đĩa của một node.
+- **System impact:** mất node dữ liệu đồng nghĩa mất Kafka, MinIO và MongoDB. Mỗi lần khởi động lại, pipeline phải tự tiếp tục đúng chỗ.
+
+#### Approaches Tried
+
+1. **Nhân bản: Kafka 3 broker, MinIO phân tán, MongoDB replica set (cân nhắc):**
+   - **Trade-off:** chịu được mất node, nhưng cần ít nhất 3 node dữ liệu và gấp 3 lần RAM và đĩa, vượt khả năng của lab.
+2. **Phục hồi từ trạng thái bền vững (đã triển khai):**
+   - PV local `Retain` gắn với node, checkpoint cho mọi query, receipt cho collector.
+   - **Trade-off:** chịu được restart của pod và node, nhưng không chịu được mất đĩa.
+3. **Dữ liệu gốc bất biến để dựng lại (đã triển khai):**
+   - Snapshot trên MinIO, `--stage rebuild --bronze-source` dựng lại Silver và Gold từ Bronze, history tính lại từ snapshot.
+   - **Trade-off:** phục hồi được lỗi logic hoặc checkpoint hỏng, nhưng tốn thời gian tính lại.
+
+#### Final Solution
+
+**Chuỗi phục hồi đã kiểm chứng:**
+- *27/11:* reboot VM. Ba PVC vẫn Bound, Kafka tiếp tục tăng offset, Spark đọc tiếp từ checkpoint.
+- *07/12:* host khởi động lại. Kafka và MinIO đã khởi động lại tổng cộng 6 lần, 3 VM tự chạy lại.
+- *11/12:* stream OOM. Pod khởi động lại và chạy tiếp với `batch_id` liên tục, không mất snapshot.
+
+**Bảo vệ tính đúng khi phục hồi:**
+- Kafka source đặt `failOnDataLoss=true`, để không âm thầm bỏ qua offset đã mất.
+- `_contract` chặn việc dùng checkpoint cũ với cấu hình mới.
+- Deployment dùng `Recreate`, nên không có hai stream cùng ghi một checkpoint.
+
+**Chưa có:** sao lưu sang đĩa khác và diễn tập khôi phục sau thảm họa. Đây là việc ưu tiên khi chuyển khỏi môi trường lab.
+
+#### Key Takeaways
+
+- Khi chưa có nhân bản, **trạng thái bền vững + dữ liệu gốc bất biến + xử lý idempotent** vẫn cho phục hồi đúng sau restart.
+- Phải ghi rõ ranh giới chịu lỗi: hệ thống chịu được restart, chưa chịu được mất đĩa. Ranh giới đó quyết định ưu tiên đầu tư tiếp theo: backup, rồi mới tới replication.
 
 ---
 
