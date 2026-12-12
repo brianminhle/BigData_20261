@@ -127,6 +127,8 @@ spec:
         - local[2]
         - --conf
         - spark.jars.ivy=/tmp/ivy
+        - --conf
+        - spark.sql.streaming.checkpointFileManagerClass=org.apache.spark.sql.execution.streaming.FileSystemBasedCheckpointFileManager
         - /app/src/airtraffic/jobs/publish_serving.py
         - --root
         - $(SERVING_ROOT)
@@ -216,6 +218,8 @@ spec:
         - local[2]
         - --conf
         - spark.jars.ivy=/tmp/ivy
+        - --conf
+        - spark.sql.streaming.checkpointFileManagerClass=org.apache.spark.sql.execution.streaming.FileSystemBasedCheckpointFileManager
         - /app/src/airtraffic/jobs/stream_states.py
         - --stage
         - all

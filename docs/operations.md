@@ -85,6 +85,7 @@ và etcd hoạt động. VM ngủ có thể bỏ qua lịch batch theo thời h�
 | 10/12/2026 | Cụm `airtraffic-lab` ba node, triển khai từ repo | Ba PVC Bound, Spark batch có executor trên cả hai worker. Lớp lịch sử ghi run hoàn tất và API trả cửa sổ từ cả `batch` và `stream`. `/freshnessz` báo `stale` vì collector không kết nối được OpenSky từ 08/12. |
 | 10/12/2026 | Dọn run cũ trên cụm ba node | Lần chạy đầu xóa 193 run lịch sử và 685 run analytics, mỗi loại giữ 4 run. Dung lượng hai thư mục giảm từ khoảng 395 MB xuống 1,5 MB. |
 | 10/12/2026 | Phân tích bổ sung trên dữ liệu 29/11–06/12 | Job hoàn tất trong 4 phút 48 giây trên 12.742 vị trí, 18 ô và 31 cạnh chuyển ô. Join có bucket dùng 1 shuffle thay vì 4. Dự báo mật độ có RMSE 1,48, thấp hơn baseline giữ nguyên 1,57, trên 421 dòng kiểm tra. |
+| 12/12/2026 | Stream chạy liên tục nhiều ngày | Stream hết heap (`OutOfMemoryError`) sau khoảng 29 giờ: mỗi lần ghi checkpoint qua `FileContext` tạo một S3AFileSystem mới mà Hadoop 3.3.4 không gỡ metrics (1.543 instance sau 6 giờ). Đổi `spark.sql.streaming.checkpointFileManagerClass` sang `FileSystemBasedCheckpointFileManager` cho stream và publisher; sau 7 phút số instance giữ ở 1. Kubernetes tự khởi động lại pod và stream tiếp tục từ checkpoint, không mất snapshot nào. |
 
 Lần đối chiếu Spark kiểm tra schema, từng dòng và số thực với sai số tuyệt đối
 và tương đối `1e-9`. Hai executor hoàn thành lần lượt 22 và 45 task. Kết quả

@@ -30,6 +30,7 @@ coverage.xml
 # Machine-specific cluster configuration, credentials and local evidence
 /deploy/k8s/local/
 /deploy/k8s/kubeconfig
+/deploy/k8s/kubeconfig-*
 /.aws/
 /.kube/
 /secrets/
