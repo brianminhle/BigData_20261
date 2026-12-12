@@ -14,7 +14,7 @@ Dashboard mở tại `http://localhost:18081/`. Khi cần kiểm tra Spark strea
 `/readyz` trả HTTP 200 khi API đọc được publication đã hoàn tất.
 
 CronJob `airtraffic-freshness` gọi `/freshnessz` mỗi 5 phút. Job thất bại khi
-snapshot mới nhất cũ hơn 10 phút, thường do collector không gọi được OpenSky.
+snapshot mới nhất cũ hơn 15 phút, thường do collector không gọi được OpenSky.
 Xem log của Job collector gần nhất để biết nguyên nhân.
 
 ```bash
@@ -86,6 +86,7 @@ và etcd hoạt động. VM ngủ có thể bỏ qua lịch batch theo thời h�
 | 10/12/2026 | Dọn run cũ trên cụm ba node | Lần chạy đầu xóa 193 run lịch sử và 685 run analytics, mỗi loại giữ 4 run. Dung lượng hai thư mục giảm từ khoảng 395 MB xuống 1,5 MB. |
 | 10/12/2026 | Phân tích bổ sung trên dữ liệu 29/11–06/12 | Job hoàn tất trong 4 phút 48 giây trên 12.742 vị trí, 18 ô và 31 cạnh chuyển ô. Join có bucket dùng 1 shuffle thay vì 4. Dự báo mật độ có RMSE 1,48, thấp hơn baseline giữ nguyên 1,57, trên 421 dòng kiểm tra. |
 | 12/12/2026 | Stream chạy liên tục nhiều ngày | Stream hết heap (`OutOfMemoryError`) sau khoảng 29 giờ: mỗi lần ghi checkpoint qua `FileContext` tạo một S3AFileSystem mới mà Hadoop 3.3.4 không gỡ metrics (1.543 instance sau 6 giờ). Đổi `spark.sql.streaming.checkpointFileManagerClass` sang `FileSystemBasedCheckpointFileManager` cho stream và publisher; sau 7 phút số instance giữ ở 1. Kubernetes tự khởi động lại pod và stream tiếp tục từ checkpoint, không mất snapshot nào. |
+| 12/12/2026 | Partition pruning, output mode `update`, ngưỡng độ mới | Publisher đọc `movement` với `PartitionFilters` theo `event_date` (1/2 phân vùng khi lấy 3 giờ). Stage `updates` trên Silver thật: 5.975 dòng ở lần đầu so với 5.966 cửa sổ Gold đã chốt, lần sau 5 phút chỉ 10 dòng của cửa sổ còn mở. Chu kỳ publisher đo được 3,5–7 phút, nên ngưỡng `/freshnessz` được nâng từ 600 lên 900 giây. |
 
 Lần đối chiếu Spark kiểm tra schema, từng dòng và số thực với sai số tuyệt đối
 và tương đối `1e-9`. Hai executor hoàn thành lần lượt 22 và 45 task. Kết quả

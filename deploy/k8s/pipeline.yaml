@@ -50,7 +50,10 @@ spec:
     spec:
       automountServiceAccountToken: false
       containers:
-      - env:
+      - args:
+        - --freshness-limit
+        - '900'
+        env:
         - name: AIRTRAFFIC_MONGO_URI
           valueFrom:
             secretKeyRef:

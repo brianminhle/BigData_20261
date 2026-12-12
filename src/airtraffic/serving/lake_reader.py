@@ -48,6 +48,14 @@ def streaming_view(spark, path, schema, has_history):
         return spark.createDataFrame([], schema)
 
 
+def recent_movement(spark, run, cutoff):
+    # The event_date predicate lets Spark skip whole date partitions before reading files.
+    first_day = F.to_date(F.timestamp_seconds(F.lit(cutoff)))
+    return (spark.read.parquet(run + '/movement')
+            .where((F.col('event_date') >= first_day) & (F.col('snapshot_time') >= cutoff))
+            .drop('event_date'))
+
+
 def serving_view(spark, root, analytics_prefix, hours, history_prefix=None):
     history_run = latest_completed_run(spark, history_prefix) if history_prefix else None
     history = read_history(spark, history_run) if history_run else None
@@ -60,7 +68,6 @@ def serving_view(spark, root, analytics_prefix, hours, history_prefix=None):
     view['analytics_run'] = run
     view['movement'] = []
     if run:
-        view['movement'] = bounded_rows(spark.read.parquet(run + '/movement')
-                                       .where(F.col('snapshot_time') >= (view['latest_snapshot'] or 0) - hours * 3600)
-                                       .drop('event_date').orderBy('scope_id', 'icao24', 'time_position'))
+        view['movement'] = bounded_rows(recent_movement(spark, run, (view['latest_snapshot'] or 0) - hours * 3600)
+                                       .orderBy('scope_id', 'icao24', 'time_position'))
     return view

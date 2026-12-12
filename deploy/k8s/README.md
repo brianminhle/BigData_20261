@@ -9,6 +9,7 @@ Chạy từ gốc repo. Các manifest dùng cụm `airtraffic-lab` ba node.
 | `services.yaml` | Kafka, MinIO, MongoDB và Job tạo topic/bucket |
 | `pipeline.yaml` | Collector, streaming, publisher và dashboard |
 | `batch.yaml` | Batch định kỳ với hai Spark executor, lớp lịch sử và kiểm tra độ mới |
+| `monitoring/headlamp.yaml` | Giao diện Headlamp để theo dõi cụm, apply riêng |
 
 ## Cụm đã có Secret
 
@@ -64,3 +65,18 @@ kubectl -n airtraffic create secret generic airtraffic-serving-credentials --fro
 ```
 
 Sau khi tạo Secret, chạy các lệnh ở mục trên.
+
+## Theo dõi cụm bằng Headlamp
+
+`kubectl apply -f deploy/k8s/` không đọc thư mục con, nên Headlamp được apply riêng.
+Token đăng nhập có quyền `cluster-admin` và hết hạn sau 8 giờ, không chia sẻ token.
+
+```bash
+kubectl apply -f deploy/k8s/monitoring/headlamp.yaml
+kubectl -n headlamp create token headlamp-login-admin --duration=8h
+kubectl -n headlamp port-forward service/headlamp 4466:80
+```
+
+Mở `http://localhost:4466/`, dán token và chọn namespace `airtraffic` để xem pod,
+CronJob, Job, log và sự kiện. CronJob `airtraffic-freshness` bổ sung kiểm tra độ
+mới của dữ liệu: Job thất bại khi snapshot mới nhất cũ hơn 15 phút.

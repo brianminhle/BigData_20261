@@ -165,7 +165,7 @@ Dashboard làm mới overview mỗi 30 giây. API dùng tài khoản MongoDB ch�
 | `GET /api/movement?icao24=040060&hours=24&limit=200&offset=0` | Vị trí và chuyển động, có phân trang |
 | `GET /api/gaps?icao24=040060&hours=24` | Khoảng trống quan sát |
 | `GET /livez`, `GET /readyz` | Tiến trình API và khả năng truy cập publication |
-| `GET /freshnessz` | HTTP 200 khi snapshot mới nhất chưa quá 600 giây, ngược lại HTTP 503 |
+| `GET /freshnessz` | HTTP 200 khi snapshot mới nhất chưa quá 900 giây (`--freshness-limit`), ngược lại HTTP 503 |
 
 Bộ lọc hỗ trợ `scope`, cùng `hours` hoặc cặp `start`/`end` căn theo 5 phút.
 Tham số sai trả HTTP 400, backend chưa sẵn sàng trả HTTP 503.
