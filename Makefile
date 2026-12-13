@@ -1,12 +1,20 @@
-.PHONY: runtime-build test test-unit test-lab dashboard-serve
+.PHONY: collector-build collector-test runtime-build test test-unit test-lab dashboard-serve
 
 IMAGE := airtraffic-state-stream:local
+COLLECTOR_IMAGE := airtraffic-states:outbox-v2
 TEST_RUN := docker run --rm -v "$(CURDIR)/tests:/app/tests:ro" -w /tmp
 
-runtime-build:
-	docker build -f deploy/images/states/Dockerfile -t airtraffic-states:local .
+runtime-build: collector-build
+	docker tag $(COLLECTOR_IMAGE) airtraffic-states:local
 	docker build -f deploy/images/state-stream/Dockerfile -t $(IMAGE) .
 	docker build -f deploy/images/serving/Dockerfile -t airtraffic-serving:local .
+
+collector-build:
+	docker build -f deploy/images/states/Dockerfile -t $(COLLECTOR_IMAGE) .
+
+collector-test: collector-build
+	$(TEST_RUN) --network none --read-only --tmpfs /tmp:rw,size=32m \
+		--entrypoint python3 $(COLLECTOR_IMAGE) -m unittest discover -s /app/tests/unit
 
 test: runtime-build
 	$(MAKE) test-lab

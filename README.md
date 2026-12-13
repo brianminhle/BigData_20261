@@ -6,10 +6,18 @@ phục vụ dashboard.
 
 ## Triển khai OpenSky
 
-Trên lab đã có namespace và Secret, chạy từ gốc repo.
+Để kiểm tra lab đang chạy, dùng lệnh sau từ gốc repo.
 
 ```bash
-kubectl --kubeconfig deploy/k8s/kubeconfig apply -k deploy/k8s/
+kubectl --kubeconfig deploy/k8s/kubeconfig.yaml -n airtraffic get pods,cronjobs
+```
+
+Khi triển khai lại trên lab đã có namespace và Secret, lệnh dưới đây sẽ
+tạm dừng cả bốn CronJob. Bật lại lịch theo hướng dẫn triển khai sau khi
+kiểm tra các Job khởi tạo.
+
+```bash
+kubectl --kubeconfig deploy/k8s/kubeconfig.yaml apply -k deploy/k8s/
 ```
 
 Xem [hướng dẫn triển khai](deploy/k8s/README.md) để tạo Secret, bật lịch và

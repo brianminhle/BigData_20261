@@ -62,15 +62,22 @@ class SnapshotStore:
         return key
 
     @staticmethod
-    def receipt_key(key, topic):
-        topic_id = hashlib.sha256(topic.encode()).hexdigest()
-        snapshot_id = key.rsplit("/", 1)[-1]
-        return f"published/{topic_id}/{snapshot_id}"
+    def receipt_prefix(topic):
+        return f"published/{hashlib.sha256(topic.encode()).hexdigest()}/"
+
+    @classmethod
+    def receipt_key(cls, key, topic):
+        return cls.receipt_prefix(topic) + key.rsplit("/", 1)[-1]
 
     def pending(self, topic):
+        # Compare paginated listings instead of issuing one HEAD per historical snapshot.
+        prefix = self.receipt_prefix(topic)
+        published = self.client.list_objects(self.bucket, prefix=prefix, recursive=True)
+        receipts = {item.object_name.removeprefix(prefix) for item in published}
         for item in self.client.list_objects(self.bucket, prefix="snapshots/opensky/", recursive=True):
-            if item.object_name.endswith(".json") and not self.exists(self.receipt_key(item.object_name, topic)):
-                yield item.object_name
+            key = item.object_name
+            if key.endswith(".json") and key.rsplit("/", 1)[-1] not in receipts:
+                yield key
 
     def published(self, key, topic, count):
         self.write(self.receipt_key(key, topic), {"snapshot_key": key, "topic": topic,

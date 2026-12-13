@@ -25,10 +25,47 @@ Khi nâng cấp từ cấu trúc cũ, chạy `make runtime-build` và nạp lạ
 `:local` trên worker trước khi apply. Các manifest Spark dùng đường dẫn mới
 trong `jobs/`. Image `states` giữ tên module cũ cho Job khởi tạo đã tồn tại.
 
+### Đóng gói và cập nhật riêng collector
+
+CronJob dùng `airtraffic-states:outbox-v2`. Job khởi tạo bucket vẫn dùng
+`airtraffic-states:local`. Cả hai tag được tạo từ cùng Dockerfile khi chạy
+`make runtime-build`. Chỉ cần build collector khi sửa mã thu thập.
+
+```bash
+make collector-test
+mkdir -p artifacts/images
+docker save airtraffic-states:outbox-v2 | gzip > artifacts/images/airtraffic-states-outbox-v2.tar.gz
+(cd artifacts/images && sha256sum airtraffic-states-outbox-v2.tar.gz > airtraffic-states-outbox-v2.tar.gz.sha256)
+```
+
+Chuyển file nén và file SHA-256 đến worker có nhãn `airtraffic.io/pool=compute`.
+Trong thư mục chứa hai file trên worker, xác minh rồi nạp image vào containerd.
+
+```bash
+sha256sum -c airtraffic-states-outbox-v2.tar.gz.sha256 &&
+  gzip -dc airtraffic-states-outbox-v2.tar.gz | sudo ctr -n k8s.io images import -
+sudo ctr -n k8s.io images ls | grep airtraffic-states
+```
+
+Khi phát hành mã mới, đổi tag trong Makefile và `pipeline/collector.yaml` vì
+`IfNotPresent` có thể dùng lại image cũ. Sau khi nạp đúng tag, cập nhật riêng
+CronJob từ máy quản trị để giữ nguyên lịch và trạng thái bật/tắt.
+
+```bash
+export KUBECONFIG="$PWD/deploy/k8s/kubeconfig.yaml"
+kubectl -n airtraffic set image cronjob/collect-opensky-states collector=airtraffic-states:outbox-v2
+kubectl -n airtraffic get jobs --sort-by=.metadata.creationTimestamp | tail
+```
+
+Đối chiếu image của pod tạo sau khi cập nhật và kiểm tra log
+`Outbox checked`, `OpenSky snapshot received`, `Snapshot processing finished`.
+Nếu có snapshot mới, `Published snapshot` ghi số bản ghi Kafka đã xác nhận.
+Giữ image trước trên worker để có thể quay lại tag cũ.
+
 ## Cụm đã có Secret
 
 ```bash
-export KUBECONFIG="$PWD/deploy/k8s/kubeconfig"
+export KUBECONFIG="$PWD/deploy/k8s/kubeconfig.yaml"
 kubectl apply -k deploy/k8s/
 ```
 
@@ -46,12 +83,12 @@ kubectl -n airtraffic port-forward service/airtraffic-api 18081:18080
 
 Tạo các thư mục theo `spec.local.path` trong các file `storage.yaml` của
 `kafka/`, `minio/` và `mongodb/`, mỗi thư mục trên node ghi ở `nodeAffinity` của PV đó.
-Thư mục của Kafka thuộc UID/GID 1000, của MinIO thuộc 1001. Chạy `make runtime-build` rồi nạp ba image
-`:local` vào containerd trên các worker. Đặt kubeconfig cùng các file Secret
+Thư mục của Kafka thuộc UID/GID 1000, của MinIO thuộc 1001. Chạy `make runtime-build` rồi nạp các image
+`:local` vào containerd trên các worker và tag collector trên worker compute. Đặt kubeconfig cùng các file Secret
 trong vùng được Git bỏ qua.
 
 ```bash
-export KUBECONFIG="$PWD/deploy/k8s/kubeconfig"
+export KUBECONFIG="$PWD/deploy/k8s/kubeconfig.yaml"
 kubectl label node airtraffic-worker-data-01 airtraffic.io/pool=data --overwrite
 kubectl label node airtraffic-worker-data-02 airtraffic.io/pool=data --overwrite
 kubectl label node airtraffic-worker-compute-01 airtraffic.io/pool=compute --overwrite

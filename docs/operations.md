@@ -4,7 +4,7 @@ Các lệnh dưới đây dùng kubeconfig của lab hiện tại. Xem
 [hướng dẫn triển khai](../deploy/k8s/README.md) để tạo Secret, apply manifest và bật lịch.
 
 ```bash
-export KUBECONFIG="$PWD/deploy/k8s/kubeconfig"
+export KUBECONFIG="$PWD/deploy/k8s/kubeconfig.yaml"
 kubectl -n airtraffic get pods,pvc,cronjob
 kubectl -n airtraffic port-forward service/airtraffic-api 18081:18080
 ```
@@ -14,13 +14,25 @@ Dashboard mở tại `http://localhost:18081/`. Khi cần kiểm tra Spark strea
 `/readyz` trả HTTP 200 khi API đọc được publication đã hoàn tất.
 
 CronJob `airtraffic-freshness` gọi `/freshnessz` mỗi 5 phút. Job thất bại khi
-snapshot mới nhất cũ hơn 15 phút, thường do collector không gọi được OpenSky.
-Xem log của Job collector gần nhất để biết nguyên nhân.
+snapshot trên dashboard cũ hơn 15 phút. Kiểm tra thời gian chạy và log
+collector, sau đó đối chiếu với log Spark và publisher. Nếu Job đã bị dừng
+vì `DeadlineExceeded`, pod có thể đã bị xóa nhưng sự kiện vẫn còn.
 
 ```bash
 kubectl -n airtraffic get jobs --sort-by=.metadata.creationTimestamp | tail
-kubectl -n airtraffic logs job/<tên-job-collector> --tail=30
+kubectl -n airtraffic get events --field-selector type=Warning --sort-by=.lastTimestamp | tail
+collector=$(kubectl -n airtraffic get jobs --sort-by=.metadata.creationTimestamp -o name | grep '/collect-opensky-states-' | tail -1)
+if [ -n "$collector" ]; then kubectl -n airtraffic logs "$collector" --tail=30; fi
+kubectl -n airtraffic logs deployment/airtraffic-publisher --tail=5
+kubectl get --raw /api/v1/namespaces/airtraffic/services/airtraffic-api:http/proxy/freshnessz
 ```
+
+Trong log collector, `Outbox checked` đo thời gian đối chiếu MinIO và gửi
+lại snapshot còn tồn. `OpenSky snapshot received` đo thời gian gọi nguồn.
+`Published snapshot` ghi số bản ghi Kafka đã xác nhận. Đối chiếu thời điểm
+lỗi với log từng pod MinIO nếu có cảnh báo thiếu quorum. Nếu OpenSky trả
+về danh sách rỗng, collector lưu snapshot với `acknowledged=0`. Dashboard
+vẫn hiển thị mốc quan sát gần nhất có dữ liệu.
 
 ### Khi lab không gọi được OpenSky
 
@@ -106,3 +118,50 @@ sang đĩa khác hoặc benchmark tải lớn.
 - Kết quả demo và ảnh dashboard ngày 29/11 mang dấu thời gian `20261129T152548Z` trong `deploy/k8s/local/`.
 
 Các đường dẫn local trên được Git bỏ qua.
+
+## Bài học vận hành trên cụm bốn node
+
+### Lesson 1: Giảm thời gian đối chiếu snapshot giữa MinIO và Kafka
+
+#### Problem Description
+
+Ngày 13/12/2026, collector chạy mỗi 120 giây nhưng Kubernetes dừng một số
+Job sau 110 giây. Trong hai lần chạy lúc 17:06 và 17:10 (UTC+7), log của
+`minio-0` cho thấy chỉ 2 ổ khả dụng trong khi đọc cần 3 và ghi cần 4.
+Việc hai lỗi trùng thời gian chưa đủ để xác định nguyên nhân của từng lần
+timeout. Nếu Job dừng trước khi lưu snapshot, hệ thống có thể thiếu mẫu.
+
+#### Approaches Tried
+
+Ban đầu, mỗi chu kỳ duyệt lịch sử hai lần và kiểm tra từng biên nhận bằng
+`stat_object`. Với 3.491 snapshot, riêng phần này cần khoảng 6.982 lần
+kiểm tra. Khi thử liệt kê hai tập khóa theo trang trên cụm, đối chiếu
+3.491 snapshot và 3.491 biên nhận mất 1,41 giây. Cách này giảm số yêu cầu
+mạng nhưng cần giữ tập tên biên nhận trong bộ nhớ và vẫn đọc danh sách
+theo kích thước lịch sử.
+
+#### Final Solution
+
+Collector đối chiếu hai danh sách một lần trước khi gọi OpenSky. Sau khi lưu
+snapshot mới, collector chỉ kiểm tra biên nhận của khóa đó. Kafka phải xác nhận
+toàn bộ bản ghi trước khi collector ghi biên nhận. Nhóm tăng giới hạn RAM
+MinIO từ 768 lên 1.280 MiB mỗi pod và giữ nguyên deadline 110 giây.
+
+Trong giai đoạn chạy bản sửa qua ConfigMap, cả 13 lượt từ 17:54 đến 18:18
+đều hoàn thành trong 5–7 giây. Có 46 unit test đạt trong image
+`airtraffic-states:outbox-v2`. Kiểm thử trên worker compute đối chiếu SHA-256
+của hai module đã cài với mã nguồn trước khi chuyển CronJob sang image mới.
+
+Lúc 18:20, Job `collect-opensky-states-29952680` chạy image mới mà không
+gắn mã từ ConfigMap. Job hoàn tất trong 6 giây, gồm 0,37 giây đối chiếu
+lịch sử, 2,74 giây gọi OpenSky và 0,05 giây xử lý snapshot. Kafka xác nhận
+6 bản ghi. Đây là kết quả một lần chạy sau khi chuyển image.
+
+#### Key Takeaways
+
+Theo dõi riêng thời gian đối chiếu MinIO, gọi OpenSky và gửi Kafka giúp
+khoanh vùng bước chậm. So sánh số snapshot với biên nhận chỉ phát hiện
+dữ liệu đã lưu mà chưa gửi. Để phát hiện mẫu chưa thu thập, cần đối chiếu
+thêm các mốc thời gian với lịch chạy. Khi Kafka đã ACK nhưng ghi biên nhận
+thất bại, lần chạy sau có thể gửi lặp và Spark cần khử trùng theo
+`observation_id` trong phạm vi watermark.

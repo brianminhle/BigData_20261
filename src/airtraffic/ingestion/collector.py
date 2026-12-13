@@ -41,25 +41,35 @@ def publish_states(events, producer, topic: str, max_pending: int = 100) -> int:
 LOGGER = logging.getLogger(__name__)
 
 
+def publish_snapshot(store, producer, topic, key):
+    document = store.load_verified(key)
+    events = list(state_events(document["response"], BoundingBox(**document["bounding_box"]),
+                               document["collected_at"]))
+    for event in events:
+        event["source_object"] = {"bucket": store.bucket, "key": key,
+                                  "sha256": document["source_sha256"]}
+    count = publish_states(events, producer, topic)
+    store.published(key, topic, count)
+    LOGGER.info("Published snapshot=%s acknowledged=%s", key, count)
+    return count
+
+
 def publish_pending(store, producer, topic):
-    total = 0
-    for key in store.pending(topic):
-        document = store.load_verified(key)
-        events = list(state_events(document["response"], BoundingBox(**document["bounding_box"]),
-                                   document["collected_at"]))
-        for event in events:
-            event["source_object"] = {"bucket": store.bucket, "key": key,
-                                      "sha256": document["source_sha256"]}
-        count = publish_states(events, producer, topic)
-        store.published(key, topic, count)
-        total += count
-        LOGGER.info("Published snapshot=%s acknowledged=%s", key, count)
-    return total
+    return sum(publish_snapshot(store, producer, topic, key) for key in store.pending(topic))
 
 
 def collect_once(client, producer, box, topic, store):
-    # Gửi hết bản tồn trước để tránh tốn lượt gọi API khi Kafka lỗi.
+    start = time.monotonic()
     recovered = publish_pending(store, producer, topic)
+    LOGGER.info("Outbox checked in %.2fs, recovered=%s", time.monotonic() - start, recovered)
+
+    start = time.monotonic()
     snapshot = client.snapshot(box)
-    store.save(snapshot, box, time.time())
-    return recovered + publish_pending(store, producer, topic)
+    LOGGER.info("OpenSky snapshot received in %.2fs", time.monotonic() - start)
+
+    start = time.monotonic()
+    key = store.save(snapshot, box, time.time())
+    if not store.exists(store.receipt_key(key, topic)):
+        recovered += publish_snapshot(store, producer, topic, key)
+    LOGGER.info("Snapshot processing finished in %.2fs", time.monotonic() - start)
+    return recovered

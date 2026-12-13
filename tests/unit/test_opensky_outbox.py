@@ -53,6 +53,23 @@ class OutboxTests(unittest.TestCase):
     def collect(self):
         return collect_once(self.api, self.producer, self.box, self.topic, self.store)
 
+    def test_collection_checks_history_once_without_per_snapshot_requests(self):
+        for timestamp in range(1001):
+            key = self.store.save({"time": timestamp, "states": None}, self.box, timestamp)
+            self.store.published(key, self.topic, 0)
+
+        self.objects.list_objects = Mock(wraps=self.objects.list_objects)
+        self.objects.stat_object = Mock(wraps=self.objects.stat_object)
+        self.assertEqual(self.collect(), 1)
+        self.assertEqual(self.objects.list_objects.call_count, 2)
+        self.assertEqual(self.objects.stat_object.call_count, 2)
+
+    def test_collection_recovers_backlog_and_publishes_new_snapshot(self):
+        self.store.save(dict(self.snapshot, time=119), self.box, 119)
+        self.assertEqual(self.collect(), 2)
+        self.assertEqual(self.producer.send.call_count, 2)
+        self.assertEqual(list(self.store.pending(self.topic)), [])
+
     def test_storage_failure_sends_nothing(self):
         self.objects.fail_prefix = "snapshots/"
         with self.assertRaises(OSError):
