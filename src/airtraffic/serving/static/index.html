@@ -1,15 +1,114 @@
 <!doctype html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AirTraffic · Quan sát vùng trời</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
-<body><main>
-<header><div><span class="eyebrow">AIRTRAFFIC / OPENSKY</span><h1>Quan sát vùng trời</h1><p>Mật độ quan sát, diễn biến và chất lượng dữ liệu hàng không.</p></div><button id="refresh">Đọc lại dữ liệu</button></header>
-<div id="status" role="status">Đang đọc dữ liệu…</div>
-<section class="filters"><label>Vùng thu thập<select id="scope"></select></label><label>Khoảng thời gian<select id="range"><option value="24">24 giờ gần nhất</option><option value="6">6 giờ gần nhất</option><option value="1">1 giờ gần nhất</option></select></label><span id="freshness"></span></section>
-<section id="metrics" class="metrics"></section>
-<section class="panels"><article><div class="panel-title"><h2>Mật độ theo ô địa lý</h2><select id="window" aria-label="Cửa sổ đã chốt"></select></div><p>ICAO duy nhất / ô 1° × 1° · chỉ cửa sổ đã chốt</p><svg id="map" viewBox="0 0 560 400" role="img" aria-label="Lưới mật độ theo kinh độ và vĩ độ"></svg><p id="map-note"></p></article>
-<article><h2>Máy bay quan sát theo thời gian</h2><p>ICAO duy nhất trên toàn vùng / 5 phút · từ observations hiện có</p><svg id="chart" viewBox="0 0 560 400" role="img" aria-label="Biểu đồ số máy bay theo cửa sổ"></svg><p>Không cộng số máy bay giữa các ô. Khoảng không có observations để trống, không suy ra số máy bay bằng 0.</p></article></section>
-<section class="notes"><h2>Chuyển động và khoảng mất quan sát</h2>
-<form id="aircraft-form"><label>ICAO24 <input id="icao24" pattern="[0-9a-fA-F]{6}" maxlength="6" placeholder="Ví dụ: 888123" required></label> <button>Tra cứu máy bay</button></form>
-<p id="movement-status">Nhập ICAO24 để xem dữ liệu batch đã hoàn tất; không suy ra chuyến bay hoàn chỉnh.</p>
-<div class="table-scroll"><table><thead><tr><th>Thời điểm vị trí</th><th>Độ trễ giữa vị trí (s)</th><th>Tốc độ suy ra (m/s)</th><th>Thay đổi độ cao (m)</th><th>Khoảng trống &gt;10 phút</th></tr></thead><tbody id="movement-rows"></tbody></table></div></section>
-<section class="notes"><h2>Đọc dữ liệu đúng cách</h2><p>Đây là số máy bay được OpenSky quan sát trong vùng chọn, không phải toàn bộ máy bay thực tế. Vị trí cũ là vị trí có tuổi trên 15 giây tại thời điểm snapshot. Gold cần watermark đi qua mới chốt; phần cuối biểu đồ có thể còn thay đổi.</p><p>Dashboard tự đọc lại API mỗi 30 giây. Thời điểm dữ liệu nguồn và lần đồng bộ serving được hiển thị riêng. Lưới tọa độ không phải bản đồ địa lý nền.</p></section>
-</main></body></html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AirTraffic · Mật độ quan sát vùng trời</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="page-head">
+  <div class="plate-no" aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="30" height="30"><path d="M21 15.5v-2l-8-5V3.6a1.6 1.6 0 0 0-3.2 0v4.9l-8 5v2l8-2.5v5.4l-2 1.5V21l3.6-1 3.6 1v-1.6l-2-1.5V13z" fill="currentColor"/></svg>
+  </div>
+  <div class="title">
+    <h1>Mật độ quan sát vùng trời</h1>
+    <p>AirTraffic · dữ liệu OpenSky qua Kafka, Spark, MinIO và MongoDB</p>
+  </div>
+  <form class="controls" onsubmit="return false">
+    <label>Vùng thu thập<select id="scope"></select></label>
+    <label>Khoảng thời gian<select id="range">
+      <option value="24">24 giờ gần nhất</option>
+      <option value="6">6 giờ gần nhất</option>
+      <option value="1">1 giờ gần nhất</option>
+    </select></label>
+    <button id="refresh" type="button">Đọc lại</button>
+  </form>
+  <div class="stamp" id="status" role="status" aria-live="polite">Đang đọc dữ liệu…</div>
+</header>
+
+<main class="atlas">
+  <section class="box plate" aria-labelledby="map-title">
+    <h2 id="map-title">Mật độ máy bay theo ô 1° × 1°</h2>
+    <p class="proof">Số ICAO24 duy nhất trong mỗi ô, trong một cửa sổ 5 phút đã chốt.</p>
+    <div class="plate-body">
+      <svg id="map" role="img" aria-label="Lưới mật độ máy bay theo kinh độ và vĩ độ"></svg>
+      <div class="plate-side">
+        <div class="window-pick">
+          <span class="field-label" id="window-label">Cửa sổ đã chốt</span>
+          <div class="stepper">
+            <button type="button" id="window-prev" aria-label="Cửa sổ trước">
+              <svg viewBox="0 0 16 16" width="14" height="14"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            </button>
+            <select id="window" aria-labelledby="window-label"></select>
+            <button type="button" id="window-next" aria-label="Cửa sổ sau">
+              <svg viewBox="0 0 16 16" width="14" height="14"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="legend" aria-label="Chú giải">
+          <h3>Chú giải</h3>
+          <ul id="legend"></ul>
+        </div>
+        <div class="readout">
+          <h3>Ô đang xem</h3>
+          <p id="map-note">Rê chuột hoặc chọn một ô để đọc số liệu.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="col">
+    <section class="box" aria-labelledby="stats-title">
+      <h2 id="stats-title">Số liệu trong khoảng chọn</h2>
+      <dl id="metrics" class="stats"></dl>
+    </section>
+
+    <section class="box" aria-labelledby="chart-title">
+      <h2 id="chart-title">Máy bay quan sát theo thời gian</h2>
+      <p class="proof">Số ICAO24 duy nhất trên toàn vùng mỗi 5 phút. Khoảng không có observation để trống, không tính là 0.</p>
+      <svg id="chart" role="img" aria-label="Biểu đồ số máy bay theo cửa sổ 5 phút"></svg>
+      <ul class="key">
+        <li><span class="swatch swatch-final"></span>Đã chốt (batch)</li>
+        <li><span class="swatch swatch-open"></span>Chưa chốt (streaming, còn có thể thay đổi)</li>
+      </ul>
+    </section>
+  </div>
+
+  <section class="box lookup" aria-labelledby="lookup-title">
+    <h2 id="lookup-title">Tra cứu chuyển động một máy bay</h2>
+    <form id="aircraft-form" class="lookup-form">
+      <label for="icao24">Mã ICAO24</label>
+      <input id="icao24" pattern="[0-9a-fA-F]{6}" maxlength="6" placeholder="ví dụ 888123" required autocomplete="off" spellcheck="false">
+      <button type="submit">Tra cứu</button>
+    </form>
+    <p id="movement-status" class="proof">Nhập mã ICAO24 gồm 6 ký tự hex. Kết quả lấy từ batch analytics đã hoàn tất, không suy ra chuyến bay hoàn chỉnh.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr>
+          <th scope="col">Thời điểm vị trí</th>
+          <th scope="col" class="num">Cách vị trí trước (s)</th>
+          <th scope="col" class="num">Tốc độ suy ra (m/s)</th>
+          <th scope="col" class="num">Thay đổi độ cao (m)</th>
+          <th scope="col">Mất quan sát &gt; 10 phút</th>
+        </tr></thead>
+        <tbody id="movement-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="box notes" aria-labelledby="notes-title">
+    <h2 id="notes-title">Đọc số liệu đúng cách</h2>
+    <ul>
+      <li>Đây là số máy bay OpenSky quan sát được trong vùng chọn, không phải toàn bộ máy bay thực tế.</li>
+      <li>Vị trí cũ là vị trí có tuổi trên 15 giây tại thời điểm snapshot.</li>
+      <li>Bản đồ chỉ dùng cửa sổ đã có watermark đi qua. Phần cuối biểu đồ còn có thể thay đổi.</li>
+      <li>Không cộng số máy bay giữa các ô: một máy bay có thể đi qua nhiều ô trong 5 phút.</li>
+      <li>Lưới tọa độ không phải bản đồ địa lý nền. Trang tự đọc lại API mỗi 30 giây.</li>
+    </ul>
+    <p class="proof" id="freshness"></p>
+  </section>
+</main>
+</body>
+</html>
