@@ -60,3 +60,8 @@ deploy/k8s/kubeconfig*
 # Local documentation
 /docs/report.md
 /docs/huong-dan-doc-code.md
+
+# Local design tools and generated slides
+/.impeccable/
+/.codex-build/
+/output/
