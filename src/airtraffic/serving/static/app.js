@@ -1,6 +1,8 @@
 const $ = id => document.getElementById(id);
 const svgNS = 'http://www.w3.org/2000/svg';
 const WINDOW = 300;
+// Collector's default OpenSky box (BoundingBox in ingestion/opensky.py); keep the two in step.
+const COLLECTION_BOX = {south: 8, north: 24, west: 98, east: 118};
 const CLASSES = [
   {min: 1, max: 1, label: '1 máy bay', fill: 'var(--t1)'},
   {min: 2, max: 2, label: '2 máy bay', fill: 'var(--t2)'},
@@ -52,11 +54,17 @@ function renderMap() {
     $('map-note').textContent = 'Chọn khoảng thời gian dài hơn hoặc chờ batch tiếp theo.';
     return;
   }
-  // Fixed extent across every window in range, so stepping windows compares like with like.
-  const west = Math.min(...all.map(r => r.cell_lon_min)), east = Math.max(...all.map(r => r.cell_lon_min)) + 1;
-  const south = Math.min(...all.map(r => r.cell_lat_min)), north = Math.max(...all.map(r => r.cell_lat_min)) + 1;
+  // Always draw the whole collection box, so the frame never changes with traffic or range.
+  // Widen only if a cell falls outside it (a point exactly on the north/east edge).
+  const west = Math.min(COLLECTION_BOX.west, ...all.map(r => r.cell_lon_min));
+  const east = Math.max(COLLECTION_BOX.east, ...all.map(r => r.cell_lon_min + 1));
+  const south = Math.min(COLLECTION_BOX.south, ...all.map(r => r.cell_lat_min));
+  const north = Math.max(COLLECTION_BOX.north, ...all.map(r => r.cell_lat_min + 1));
   const cols = east - west, rows = north - south;
-  const step = Math.max(26, Math.min(56, Math.floor(600 / rows), Math.floor(320 / cols)));
+  // Size cells to the room the plate has: keep ~19rem for the side panel when there is space for it beside the map.
+  const room = svg.parentElement.clientWidth || 900;
+  const width = room - (room >= 900 ? 340 : 0) - 64;
+  const step = Math.max(22, Math.min(56, Math.floor(600 / rows), Math.floor(width / cols)));
   const L = 48, T = 26, W = cols * step, H = rows * step;
   svg.setAttribute('width', L + W + 16); svg.setAttribute('height', T + H + 30);
   svg.setAttribute('viewBox', `0 0 ${L + W + 16} ${T + H + 30}`);
@@ -67,7 +75,9 @@ function renderMap() {
     if (i > 0 && i < cols) svg.append(el('line', {x1: x, x2: x, y1: T, y2: T + H, class: 'grat'}));
     svg.append(el('line', {x1: x, x2: x, y1: T - 6, y2: T, class: 'tick'}));
     svg.append(el('line', {x1: x, x2: x, y1: T + H, y2: T + H + 6, class: 'tick'}));
-    svg.append(el('text', {x, y: T + H + 22, class: 'deg', 'text-anchor': 'middle'}, `${west + i}°Đ`));
+    // A "109°Đ" label is ~40px wide; skip every other one when cells are narrower.
+    if ((west + i) % (step < 44 ? 2 : 1) === 0)
+      svg.append(el('text', {x, y: T + H + 22, class: 'deg', 'text-anchor': 'middle'}, `${west + i}°Đ`));
   }
   const every = rows > 14 ? 2 : 1;
   for (let j = 0; j <= rows; j++) {
@@ -108,6 +118,13 @@ function renderMap() {
   $('window-next').disabled = i <= 0;
 }
 
+function showWindowOnMap(windowStart) {
+  $('window').value = windowStart;
+  renderMap();
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.querySelector('.plate').scrollIntoView({behavior: still ? 'auto' : 'smooth', block: 'start'});
+}
+
 /* ---------- time chart ---------- */
 function renderChart() {
   const svg = $('chart'); svg.replaceChildren();
@@ -139,11 +156,15 @@ function renderChart() {
     const open = row.density_source !== 'batch';
     const rect = el('rect', {x: xOf(row.window_start), y: T + plotH - h, width: bw, height: h, class: open ? 'bar open' : 'bar'});
     rect.append(el('title', {}, `${fullTime(row.window_start)} · ${row.distinct_aircraft} máy bay · ${row.observations} observation${open ? ' · chưa chốt' : ''}`));
-    if (!open && windows.includes(row.window_start)) {
-      rect.style.cursor = 'pointer';
-      rect.addEventListener('click', () => { $('window').value = row.window_start; renderMap(); });
-    }
     svg.append(rect);
+    if (!open && windows.includes(row.window_start)) {
+      // Bars are ~4px wide at 24h, so each closed window gets a full-height, slot-wide hit area.
+      const slot = WINDOW / (end - start) * plotW;
+      const hit = el('rect', {x: xOf(row.window_start), y: T, width: slot, height: plotH, class: 'hit'});
+      hit.append(el('title', {}, `${fullTime(row.window_start)} · ${row.distinct_aircraft} máy bay · bấm để xem trên bản đồ`));
+      hit.addEventListener('click', () => showWindowOnMap(row.window_start));
+      svg.append(hit);
+    }
   }
   const px = xOf(peakRow.window_start) + bw / 2;
   svg.append(el('text', {x: Math.min(px, W - R - 60), y: T + plotH - peakRow.distinct_aircraft / top * plotH - 6, class: 'peak', 'text-anchor': 'middle'}, `đỉnh ${peakRow.distinct_aircraft}`));
@@ -236,7 +257,7 @@ $('window').addEventListener('change', renderMap);
 $('window-prev').addEventListener('click', () => stepWindow(1));
 $('window-next').addEventListener('click', () => stepWindow(-1));
 let resizeTimer;
-window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => current && renderChart(), 120); });
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (current) { renderMap(); renderChart(); } }, 120); });
 renderLegend();
 $('metrics').replaceChildren(...['Observations', 'Đỉnh máy bay / 5 phút', 'Có tọa độ', 'Vị trí cũ > 15 giây'].map(l => stat(l, '—', '', 'Đang đọc…', 'loading')));
 load();

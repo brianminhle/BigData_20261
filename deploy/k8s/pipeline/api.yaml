@@ -71,6 +71,9 @@ spec:
         volumeMounts:
         - mountPath: /tmp
           name: temporary
+        - mountPath: /usr/local/lib/python3.11/site-packages/airtraffic/serving/static
+          name: dashboard-static
+          readOnly: true
       nodeSelector:
         airtraffic.io/pool: compute
       securityContext:
@@ -83,3 +86,6 @@ spec:
       - emptyDir:
           sizeLimit: 64Mi
         name: temporary
+      - configMap:
+          name: airtraffic-dashboard-static
+        name: dashboard-static
