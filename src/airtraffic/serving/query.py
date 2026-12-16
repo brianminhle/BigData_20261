@@ -3,8 +3,16 @@
 from airtraffic.config import WINDOW_SECONDS
 
 
+def freshest_first(windows):
+    """Scope ids, the one with the latest window first, so a new collection box becomes the default."""
+    latest = {}
+    for row in windows:
+        latest[row['scope_id']] = max(latest.get(row['scope_id'], row['window_start']), row['window_start'])
+    return sorted(latest, key=lambda scope: (-latest[scope], scope))
+
+
 def query_view(view, params):
-    scopes = view.get('scopes', sorted({row['scope_id'] for row in view['windows']}))
+    scopes = view.get('scopes', freshest_first(view['windows']))
     scope = params.get('scope', [scopes[0] if scopes else ''])[0]
     if scopes and scope not in scopes:
         raise ValueError('Unknown scope')

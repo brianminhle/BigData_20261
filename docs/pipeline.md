@@ -1,7 +1,7 @@
 # Pipeline OpenSky
 
 Pipeline theo dõi mật độ máy bay, chuyển động quan sát được và chất lượng bản ghi
-trong vùng mặc định 8–24°N, 102–110°E. Xem [triển khai Kubernetes](../deploy/k8s/README.md).
+trong vùng mặc định 8–24°N, 98–118°E. Xem [triển khai Kubernetes](../deploy/k8s/README.md).
 
 Sơ đồ chỉnh sửa được gồm luồng dữ liệu và bố trí bốn node của `airtraffic-lab`.
 [Mở sơ đồ draw.io](airtraffic-architecture.drawio).
@@ -54,7 +54,7 @@ sau khi toàn bộ bản ghi của snapshot đã được Kafka ACK.
 | Bucket | `airtraffic-states` |
 | Snapshot | `snapshots/opensky/<sha256>.json` |
 | Receipt | `published/<hash-topic>/<sha256>.json` |
-| Luồng Parquet | `s3a://airtraffic-states/stream-v1` |
+| Luồng Parquet | `s3a://airtraffic-states/stream-v2` |
 | Kết quả batch | `s3a://airtraffic-states/analytics` |
 
 Tác vụ thu thập gửi lại snapshot chưa có receipt khi khởi động và trước lần gọi API

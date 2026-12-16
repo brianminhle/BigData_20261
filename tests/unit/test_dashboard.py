@@ -38,3 +38,11 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(result['windows'], [])
         with self.assertRaises(ValueError):
             query_view(self.view, {'hours':['0']})
+
+    def test_default_scope_is_the_freshest(self):
+        self.view['windows'].append(dict(scope_id='0new', window_start=900, observations=1,
+                                         with_position=1, stale_positions=0, distinct_aircraft=1))
+        result = query_view(self.view, {'start': ['0']})
+        self.assertEqual(result['scopes'], ['0new', 'a'])
+        self.assertEqual(result['scope'], '0new')
+

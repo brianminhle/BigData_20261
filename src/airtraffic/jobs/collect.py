@@ -1,6 +1,7 @@
 """Archive OpenSky snapshots in MinIO before publishing their observations."""
 
 import argparse
+from dataclasses import astuple
 import logging
 import math
 import os
@@ -28,7 +29,7 @@ def parse_args(argv=None):
     parser.add_argument("--endpoint", default=os.getenv("AIRTRAFFIC_MINIO_ENDPOINT"))
     parser.add_argument("--bucket", default=os.getenv("AIRTRAFFIC_STATES_BUCKET", "airtraffic-states"))
     parser.add_argument("--insecure", action="store_true", help="Use HTTP for local MinIO")
-    parser.add_argument("--bbox", nargs=4, type=float, default=[8, 24, 102, 110],
+    parser.add_argument("--bbox", nargs=4, type=float, default=list(astuple(BoundingBox())),
                         metavar=("LAT_MIN", "LAT_MAX", "LON_MIN", "LON_MAX"))
     args = parser.parse_args(argv)
     if not math.isfinite(args.interval_seconds) or args.interval_seconds < 120:

@@ -108,7 +108,7 @@ class OutboxTests(unittest.TestCase):
 
     def test_equivalent_bbox_from_cli_keeps_snapshot_identity(self):
         first = self.store.save(self.snapshot, self.box, 130)
-        second = self.store.save(self.snapshot, BoundingBox(8, 24, 102, 110), 140)
+        second = self.store.save(self.snapshot, BoundingBox(8, 24, 98, 118), 140)
         self.assertEqual(first, second)
 
     def test_failure_draining_backlog_does_not_fetch_new_snapshot(self):

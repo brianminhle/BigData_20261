@@ -14,7 +14,7 @@ data:
   AIRTRAFFIC_MONGO_DATABASE: airtraffic
   ANALYTICS_PREFIX: s3a://airtraffic-states/analytics
   HISTORY_PREFIX: s3a://airtraffic-states/history
-  SERVING_ROOT: s3a://airtraffic-states/stream-v1
+  SERVING_ROOT: s3a://airtraffic-states/stream-v2
 kind: ConfigMap
 metadata:
   name: airtraffic-serving

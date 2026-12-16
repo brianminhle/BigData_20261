@@ -30,8 +30,8 @@ class RateLimited(Exception):
 class BoundingBox:
     lamin: float = 8.0
     lamax: float = 24.0
-    lomin: float = 102.0
-    lomax: float = 110.0
+    lomin: float = 98.0
+    lomax: float = 118.0
 
     def __post_init__(self):
         for field in ("lamin", "lamax", "lomin", "lomax"):
