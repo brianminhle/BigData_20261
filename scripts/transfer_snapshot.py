@@ -1,7 +1,7 @@
 """Capture OpenSky from a connected host and archive it through the lab outbox."""
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, astuple
 import json
 import math
 import sys
@@ -38,7 +38,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     capture_args = commands.add_parser('capture')
     capture_args.add_argument('--credentials-file')
-    capture_args.add_argument('--bbox', nargs=4, type=float, default=[8, 24, 102, 110])
+    capture_args.add_argument('--bbox', nargs=4, type=float, default=list(astuple(BoundingBox())))
     archive_args = commands.add_parser('archive')
     archive_args.add_argument('--insecure', action='store_true')
     args = parser.parse_args()
