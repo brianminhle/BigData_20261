@@ -23,3 +23,12 @@ resources:
   - spark-batch/rbac.yaml
   - spark-batch/configmap.yaml
   - spark-batch/cronjobs.yaml
+# Bản sao của src/airtraffic/serving/static (kustomize không đọc file ngoài thư mục này).
+# Đồng bộ bằng `make dashboard-static`. Tên có hash nên đổi file sẽ tự rollout API.
+configMapGenerator:
+  - name: airtraffic-dashboard-static
+    namespace: airtraffic
+    files:
+      - pipeline/dashboard-static/index.html
+      - pipeline/dashboard-static/app.js
+      - pipeline/dashboard-static/style.css

@@ -3,7 +3,7 @@
 import math
 from dataclasses import dataclass
 
-STREAM_ROOT = "s3a://airtraffic-states/stream-v1"
+STREAM_ROOT = "s3a://airtraffic-states/stream-v2"
 ANALYTICS_ROOT = "s3a://airtraffic-states/analytics"
 WINDOW_SECONDS = 300
 

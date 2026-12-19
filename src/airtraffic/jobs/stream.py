@@ -1,6 +1,7 @@
 """Run one Spark state-vector stage; credentials are supplied through environment."""
 
 import argparse
+from dataclasses import astuple
 import json
 import os
 import signal
@@ -17,7 +18,7 @@ def main():
     parser.add_argument('--bronze-source', help='Committed Bronze path for --stage rebuild')
     parser.add_argument('--bootstrap-servers', default=os.getenv('AIRTRAFFIC_KAFKA_BOOTSTRAP_SERVERS', 'localhost:19093'))
     parser.add_argument('--topic', default=os.getenv('AIRTRAFFIC_STATES_TOPIC', 'airtraffic.states.opensky.v1'))
-    parser.add_argument('--bbox', nargs=4, type=float, default=[8, 24, 102, 110])
+    parser.add_argument('--bbox', nargs=4, type=float, default=list(astuple(BoundingBox())))
     parser.add_argument('--watermark', choices=['5 minutes', '10 minutes', '30 minutes'], default='10 minutes')
     parser.add_argument('--available-now', action='store_true')
     parser.add_argument('--insecure', action='store_true')

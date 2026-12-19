@@ -8,7 +8,7 @@ import time
 
 from pymongo import MongoClient, ReplaceOne
 from pymongo.write_concern import WriteConcern
-from airtraffic.serving.query import query_view, time_range
+from airtraffic.serving.query import freshest_first, query_view, time_range
 
 DATASETS = ('windows', 'cells', 'movement')
 
@@ -55,7 +55,7 @@ class ServingStore:
                 raise RuntimeError('Incomplete serving generation')
         metadata = {key: value for key, value in view.items() if key not in DATASETS}
         metadata.update(_id='active', generation=generation, published_at=int(time.time()),
-                        checked_at=int(time.time()), scopes=sorted({row['scope_id'] for row in view['windows']}))
+                        checked_at=int(time.time()), scopes=freshest_first(view['windows']))
         if active:
             self.db.generations.update_one({'_id': active['generation']}, {'$set': {'retired_at': int(time.time())}}, upsert=True)
         self.db.generations.update_one({'_id': generation}, {'$unset': {'retired_at': ''}})

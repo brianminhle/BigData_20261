@@ -1,4 +1,4 @@
-.PHONY: collector-build collector-test runtime-build test test-unit test-lab dashboard-serve
+.PHONY: collector-build collector-test runtime-build test test-unit test-lab dashboard-serve dashboard-static
 
 IMAGE := airtraffic-state-stream:local
 COLLECTOR_IMAGE := airtraffic-states:outbox-v2
@@ -30,3 +30,7 @@ test-lab: test-unit
 
 dashboard-serve:
 	PYTHONPATH=src python3 -m airtraffic.serving.server
+
+dashboard-static:
+	cp src/airtraffic/serving/static/index.html src/airtraffic/serving/static/app.js \
+		src/airtraffic/serving/static/style.css deploy/k8s/pipeline/dashboard-static/

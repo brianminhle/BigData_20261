@@ -38,3 +38,22 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(result['windows'], [])
         with self.assertRaises(ValueError):
             query_view(self.view, {'hours':['0']})
+
+    def test_default_scope_is_the_freshest(self):
+        self.view['windows'].append(dict(scope_id='0new', window_start=900, observations=1,
+                                         with_position=1, stale_positions=0, distinct_aircraft=1))
+        result = query_view(self.view, {'start': ['0']})
+        self.assertEqual(result['scopes'], ['0new', 'a'])
+        self.assertEqual(result['scope'], '0new')
+
+
+class DeployedStaticTests(unittest.TestCase):
+    def test_deploy_copy_matches_source(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source, deployed = root / 'src/airtraffic/serving/static', root / 'deploy/k8s/pipeline/dashboard-static'
+        if not deployed.is_dir():
+            self.skipTest('deploy manifests not available')
+        for name in ('index.html', 'app.js', 'style.css'):
+            self.assertEqual((source / name).read_bytes(), (deployed / name).read_bytes(),
+                             f'{name} differs; run `make dashboard-static`')
