@@ -14,7 +14,7 @@ from airtraffic.storage.minio import encode
 
 INSIDE = ["abc123", "ABC123", "Vietnam", 100, 110, 105.1, 20.1,
           11000.0, False, 180.0, 90.0, 0.0, None, None, None, False, 0]
-OUTSIDE = ["def456", "DEF456", "Laos", 100, 110, 101.0, 20.1,
+OUTSIDE = ["def456", "DEF456", "Laos", 100, 110, 97.0, 20.1,
            11000.0, False, 180.0, 90.0, 0.0, None, None, None, False, 0]
 
 

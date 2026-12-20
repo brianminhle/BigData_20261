@@ -5,7 +5,7 @@ import re
 import time
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
-from airtraffic.serving.dashboard import latest_completed_run, committed_table, recent_movement
+from airtraffic.serving.dashboard import latest_completed_run, bounded_rows, committed_table, newest_rows, recent_movement
 from airtraffic.storage.spark import latest_snapshot
 
 spark=SparkSession.builder.master('local[1]').appName('serving-marker-test').config('spark.sql.session.timeZone','UTC').getOrCreate()
@@ -44,6 +44,15 @@ try:
         plan=recent._jdf.queryExecution().executedPlan().toString()
         assert re.search(r'PartitionFilters: \[isnotnull\(event_date#\d+\), \(event_date#\d+ >= 2026-12-11\)\]', plan), plan
         assert recent.count()==18 and 'event_date' not in recent.columns
+        # Too many rows: movement keeps the newest ones, density still refuses to publish a partial view.
+        movement=recent.withColumn('scope_id',F.lit('s'))
+        assert [row['time_position'] for row in newest_rows(movement,5)]==[43.0,44.0,45.0,46.0,47.0]
+        assert len(newest_rows(movement,18))==18
+        try:
+            bounded_rows(movement,5)
+            raise AssertionError('A truncated density view was accepted')
+        except ValueError:
+            pass
     with TemporaryDirectory() as directory:
         # Files written before the requested interval must be skipped without being opened.
         now=int(time.time())
