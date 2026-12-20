@@ -6,6 +6,10 @@ from dataclasses import dataclass
 STREAM_ROOT = "s3a://airtraffic-states/stream-v2"
 ANALYTICS_ROOT = "s3a://airtraffic-states/analytics"
 WINDOW_SECONDS = 300
+# 24 h of the default 16 x 20 degree box is at most 320 cells x 288 windows = 92,160 rows.
+DENSITY_ROW_LIMIT = 100_000
+# Movement is served newest first up to this many rows; the full run stays in the lake.
+MOVEMENT_ROW_LIMIT = 20_000
 
 
 @dataclass(frozen=True)

@@ -155,7 +155,7 @@ Khi công bố, cửa sổ nằm trong `coverage` lấy số liệu từ lớp l
 Tác vụ Công bố kết quả đọc Silver/Gold đã commit, run lịch sử và run batch hoàn tất gần nhất. Mỗi lần
 công bố ghi đủ dữ liệu của generation mới rồi cập nhật `publications/active`.
 Nếu lỗi trước bước cập nhật, API tiếp tục phục vụ generation cũ. Mỗi database
-có một tác vụ công bố. Dataset vượt 20.000 dòng làm publication thất bại và giữ bản trước.
+có một tác vụ công bố. Bảng chuyển động giữ 20.000 dòng mới nhất. Bảng mật độ vượt 100.000 dòng làm publication thất bại và giữ bản trước.
 
 Dashboard làm mới overview mỗi 30 giây. API dùng tài khoản MongoDB chỉ đọc.
 

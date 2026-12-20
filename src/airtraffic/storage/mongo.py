@@ -8,6 +8,7 @@ import time
 
 from pymongo import MongoClient, ReplaceOne
 from pymongo.write_concern import WriteConcern
+from airtraffic.config import DENSITY_ROW_LIMIT
 from airtraffic.serving.query import freshest_first, query_view, time_range
 
 DATASETS = ('windows', 'cells', 'movement')
@@ -92,8 +93,8 @@ class ServingStore:
                      'window_start': {'$gte': start, '$lt': end}}
         for name in ('windows', 'cells'):
             rows = list(self.db[name].find(predicate, {'_id': 0, 'generation': 0})
-                        .sort('window_start', 1).limit(20001).max_time_ms(5000))
-            if len(rows) > 20000:
+                        .sort('window_start', 1).limit(DENSITY_ROW_LIMIT + 1).max_time_ms(5000))
+            if len(rows) > DENSITY_ROW_LIMIT:
                 raise ValueError('Query exceeds serving limit')
             meta[name] = rows
         result = query_view(meta, params)

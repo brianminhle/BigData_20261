@@ -1,5 +1,6 @@
 """Build dashboard views from committed stream and batch data."""
 
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -7,7 +8,7 @@ from dataclasses import dataclass
 from pyspark.sql import DataFrame, functions as F
 
 from airtraffic.analytics.density import COVERAGE_SCHEMA, GOLD_SCHEMA, WINDOW_SCHEMA, regional_windows
-from airtraffic.config import WINDOW_SECONDS
+from airtraffic.config import DENSITY_ROW_LIMIT, MOVEMENT_ROW_LIMIT, WINDOW_SECONDS
 from airtraffic.processing.states import SILVER_SCHEMA
 from airtraffic.storage.spark import latest_snapshot, read_since
 
@@ -38,11 +39,21 @@ def view_start(latest, hours):
     return (latest - hours * 3600) // WINDOW_SECONDS * WINDOW_SECONDS
 
 
-def bounded_rows(frame, limit=20000):
+def bounded_rows(frame, limit=DENSITY_ROW_LIMIT):
     rows = frame.limit(limit + 1).collect()
     if len(rows) > limit:
         raise ValueError('Dashboard export exceeds row limit; reduce --hours')
     return [row.asDict() for row in rows]
+
+
+def newest_rows(frame, limit=MOVEMENT_ROW_LIMIT):
+    """Keep the newest movement rows, so busy airspace shortens the lookup instead of blocking publication."""
+    rows = [row.asDict() for row in
+            frame.orderBy(F.desc("snapshot_time"), "scope_id", "icao24", "time_position").limit(limit + 1).collect()]
+    if len(rows) > limit:
+        rows = rows[:limit]
+        logging.info("Movement trimmed to the newest %d rows, since snapshot_time=%d", limit, rows[-1]["snapshot_time"])
+    return sorted(rows, key=lambda row: (row["scope_id"], row["icao24"], row["time_position"]))
 
 
 def build_view(silver, gold, hours=24, *, history=None, latest=None):
@@ -129,6 +140,5 @@ def serving_view(spark, root, analytics_prefix, hours, history_prefix=None):
     view['analytics_run'] = run
     view['movement'] = []
     if run:
-        view['movement'] = bounded_rows(recent_movement(spark, run, (view['latest_snapshot'] or 0) - hours * 3600)
-                                       .orderBy('scope_id', 'icao24', 'time_position'))
+        view['movement'] = newest_rows(recent_movement(spark, run, (view['latest_snapshot'] or 0) - hours * 3600))
     return view
