@@ -1,0 +1,5 @@
+quality_status,description,severity
+invalid_identity,Invalid aircraft identity,3
+missing_position,Missing or invalid coordinates,2
+stale_position,Position older than 15 seconds,1
+usable_position,Position available and recent,0

@@ -1,0 +1,14 @@
+# BuildKit dùng file này thay cho .dockerignore ở gốc repo khi build Dockerfile cạnh nó.
+*
+!dbt/
+!airflow/dags/
+dbt/.venv/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/report.duckdb*
+dbt/.duckdb_extensions/
+dbt/runs.json
+dbt/.user.yml
+**/__pycache__/
+**/*.pyc

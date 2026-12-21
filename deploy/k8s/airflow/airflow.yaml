@@ -1,0 +1,182 @@
+# Airflow 3 với LocalExecutor: api-server, scheduler và dag-processor chung một Pod để dùng chung
+# thư mục log (UI đọc log task tại chỗ). Đặt trên data-02, tách khỏi Spark trên compute-01.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airflow-config
+  namespace: airflow
+data:
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__CORE__PARALLELISM: "4"
+  AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+  AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+  AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://localhost:8080/execution/
+  AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+  AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
+  AIRFLOW__API__EXPOSE_CONFIG: "False"
+  AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "True"
+  AIRFLOW__SCHEDULER__SCHEDULER_HEALTH_CHECK_SERVER_PORT: "8974"
+  AIRFLOW__LOGGING__BASE_LOG_FOLDER: /opt/airflow/logs
+  # dbt và DAG đọc MinIO bằng tài khoản airtraffic-dbt.
+  DBT_S3_ENDPOINT: minio.airtraffic.svc.cluster.local:9000
+  AIRTRAFFIC_API_URL: http://airtraffic-api.airtraffic.svc.cluster.local:18080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: airflow-api-server
+  namespace: airflow
+spec:
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+  selector:
+    app: airflow
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airflow
+  namespace: airflow
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: airflow
+  template:
+    metadata:
+      labels:
+        app: airflow
+    spec:
+      serviceAccountName: airflow
+      automountServiceAccountToken: true
+      nodeSelector:
+        kubernetes.io/hostname: airtraffic-worker-data-02
+      securityContext:
+        runAsUser: 50000
+        runAsGroup: 0
+        fsGroup: 0
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      # Tạo hoặc nâng cấp schema; chạy lại mỗi lần Pod khởi động không đổi dữ liệu đã có.
+      - name: db-migrate
+        image: airtraffic-airflow:local
+        imagePullPolicy: IfNotPresent
+        # Simple auth manager mở file mật khẩu ở chế độ a+, nên chép từ Secret sang emptyDir ghi được.
+        command: [bash, -c, 'install -m 600 /opt/airflow/auth-secret/passwords.json /opt/airflow/auth/passwords.json && until airflow db check; do sleep 5; done; airflow db migrate']
+        envFrom: &env
+        - configMapRef:
+            name: airflow-config
+        - secretRef:
+            name: airflow-secrets
+        - secretRef:
+            name: airtraffic-dbt-credentials
+        resources:
+          limits:
+            cpu: "1"
+            memory: 768Mi
+          requests:
+            cpu: 100m
+            memory: 384Mi
+        securityContext: &container-security
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+        - name: auth
+          mountPath: /opt/airflow/auth
+        - name: auth-secret
+          mountPath: /opt/airflow/auth-secret
+          readOnly: true
+      containers:
+      - name: api-server
+        image: airtraffic-airflow:local
+        imagePullPolicy: IfNotPresent
+        args: [api-server, --port, "8080", --workers, "1"]
+        envFrom: *env
+        ports:
+        - containerPort: 8080
+          name: http
+        readinessProbe:
+          httpGet:
+            path: /api/v2/monitor/health
+            port: http
+          initialDelaySeconds: 20
+          periodSeconds: 15
+          timeoutSeconds: 10
+        livenessProbe:
+          httpGet:
+            path: /api/v2/monitor/health
+            port: http
+          initialDelaySeconds: 90
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 5
+        resources:
+          limits:
+            cpu: "1"
+            memory: 1Gi
+          requests:
+            cpu: 100m
+            memory: 448Mi
+        securityContext: *container-security
+        volumeMounts: &mounts
+        - name: logs
+          mountPath: /opt/airflow/logs
+        - name: auth
+          mountPath: /opt/airflow/auth
+      - name: scheduler
+        image: airtraffic-airflow:local
+        imagePullPolicy: IfNotPresent
+        args: [scheduler]
+        envFrom: *env
+        ports:
+        - containerPort: 8974
+          name: health
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: health
+          initialDelaySeconds: 90
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 5
+        # Task dbt chạy trong container này (LocalExecutor), nên giới hạn bộ nhớ cao hơn.
+        resources:
+          limits:
+            cpu: "1500m"
+            memory: 1536Mi
+          requests:
+            cpu: 200m
+            memory: 768Mi
+        securityContext: *container-security
+        volumeMounts: *mounts
+      - name: dag-processor
+        image: airtraffic-airflow:local
+        imagePullPolicy: IfNotPresent
+        args: [dag-processor]
+        envFrom: *env
+        resources:
+          limits:
+            cpu: 500m
+            memory: 640Mi
+          requests:
+            cpu: 50m
+            memory: 320Mi
+        securityContext: *container-security
+        volumeMounts: *mounts
+      volumes:
+      - name: logs
+        emptyDir:
+          sizeLimit: 2Gi
+      - name: auth
+        emptyDir:
+          sizeLimit: 1Mi
+      - name: auth-secret
+        secret:
+          secretName: airflow-auth

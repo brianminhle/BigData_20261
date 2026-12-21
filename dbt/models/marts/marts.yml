@@ -1,0 +1,99 @@
+version: 2
+
+models:
+  - name: fct_hourly_density
+    description: >
+      Mật độ toàn vùng theo giờ UTC từ batch layer. `observed_windows` đếm cửa sổ 5 phút có dữ liệu,
+      tối đa 12; giờ đầu và cuối có thể chỉ phủ một phần giờ.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, hour_utc]
+    columns:
+      - name: hour_utc
+        description: Đầu giờ UTC.
+        data_tests: [not_null]
+      - name: observed_windows
+        data_tests:
+          - value_between:
+              arguments: {min_value: 1, max_value: 12}
+      - name: peak_window_aircraft
+        description: Số máy bay phân biệt cao nhất trong một cửa sổ của giờ đó.
+      - name: position_pct
+        description: Tỷ lệ bản ghi có vị trí trên tổng quan sát trong giờ.
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 100}
+      - name: stale_pct
+        description: Tỷ lệ bản ghi có cờ vị trí cũ.
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 100}
+
+  - name: fct_cell_hotspots
+    description: >
+      Ô 1° theo số máy bay trung bình trong cửa sổ recent. `anomaly_windows` đếm cửa sổ có
+      z-score so với baseline 1 giờ của chính ô đó từ ngưỡng `anomaly_zscore` trở lên.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, cell_lat_min, cell_lon_min]
+    columns:
+      - name: hotspot_rank
+        data_tests: [not_null]
+      - name: anomaly_windows
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0}
+
+  - name: fct_quality_hourly
+    description: Tỷ lệ quan sát theo trạng thái chất lượng mỗi giờ, kèm mô tả và mức nghiêm trọng.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, hour_utc, quality_status]
+    columns:
+      - name: quality_status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [invalid_identity, missing_position, stale_position, usable_position]
+      - name: severity
+        data_tests: [not_null]
+      - name: share_pct
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 100}
+
+  - name: fct_movement_hourly
+    description: >
+      Chuyển động quan sát được theo giờ. Đoạn là cặp vị trí liên tiếp của một máy bay;
+      thống kê tốc độ và quãng đường bỏ các đoạn có tốc độ phi lý.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, hour_utc]
+    columns:
+      - name: implausible_pct
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 100}
+      - name: median_speed_mps
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 400}
+
+  - name: rpt_lambda_reconciliation
+    description: >
+      Đối chiếu speed layer (Gold streaming) với batch layer (dựng lại từ snapshot lưu trữ) theo
+      từng ô và cửa sổ trong khoảng cả hai cùng phủ. Chênh lệch đến từ dữ liệu trễ quá watermark,
+      ranh giới cửa sổ của run và snapshot chưa vào lưu trữ; báo cáo đo chứ không ép hai lớp khớp.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, hour_utc]
+    columns:
+      - name: match_pct
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0, max_value: 100}

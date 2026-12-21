@@ -59,6 +59,24 @@ PYTHONPATH=src python3 -m scripts.transfer_snapshot archive --insecure < snapsho
 Lần chạy kế tiếp của `collect-opensky-states` phát snapshot chưa có receipt vào
 Kafka trước khi gọi API. Lớp lịch sử đọc thẳng snapshot từ MinIO.
 
+### Airflow và dbt
+
+```bash
+kubectl -n airflow get pods
+kubectl -n airflow port-forward service/airflow-api-server 18090:8080   # UI, tài khoản admin
+kubectl -n airflow logs deployment/airflow -c scheduler --tail=50
+```
+
+Khi `airtraffic_dbt_marts` thất bại, `latest/` của `airtraffic-marts` vẫn là bản trước.
+Mở `runs/<stamp>/run_results.json` để xem model hoặc test lỗi. Nếu `resolve_runs` báo
+run quá cũ, kiểm tra `airtraffic-recent-analytics` và `airtraffic-history` trước.
+dbt chỉ đọc kết quả của hai job này. Task đỏ trong `airtraffic_pipeline_health` cho
+biết phần nào trễ: CronJob, độ mới của API hay marts.
+
+Nếu pod Airflow khởi động lại khi task đang chạy, scheduler đánh dấu task lỗi và
+lần chạy theo lịch kế tiếp làm lại từ đầu. Mart ghi vào thư mục mới theo `stamp`,
+nên không có file dở dang trong `latest/`.
+
 ### Dọn run cũ
 
 `airtraffic-recent-analytics` và `airtraffic-history` giữ 4 run hoàn tất mới
@@ -72,6 +90,7 @@ Chỉ các thư mục có tiền tố `recent-` hoặc `history-` bị xóa.
 | `data-kafka-N` | 0: `data-01`, 1: `data-02`, 2: `compute-01` | `/srv/airtraffic/kafka-N` | 3 × 10 GiB |
 | `disk0-minio-N`, `disk1-minio-N` | như trên | `/srv/airtraffic/minio-N-disk{0,1}` | 6 × 10 GiB |
 | `database-mongo-0` | `data-01` | `/srv/airtraffic/mongo` | 10 GiB |
+| `data-airflow-postgres-0` (namespace `airflow`) | `data-02` | `/srv/airtraffic/airflow-postgres` | 5 GiB |
 
 PV local có `Retain` và gắn với hostname. Pod có thể khởi động lại trên node chứa
 đĩa. Kafka (RF 3, `min.insync.replicas` 2) và MinIO (EC:3) tiếp tục đọc ghi khi
@@ -103,6 +122,7 @@ và etcd hoạt động. VM ngủ có thể bỏ qua lịch batch theo thời h�
 | 12/12/2026 | Kafka 3 broker, MinIO phân tán trên ba worker | Chép 23.945 message Kafka (offset và sha256 khớp) và 35.833 object MinIO (key, kích thước, etag khớp). Stream tiếp tục từ checkpoint cũ. Xóa `kafka-1` và `minio-1` khi chặn lập lịch lên `data-02`: collector và stream vẫn ghi, MinIO còn 4/6 ổ. Khi node trở lại, stream khởi động lại 2 lần rồi tự chạy tiếp, không mất dữ liệu. Readiness của MinIO được đổi sang `/minio/health/cluster`. |
 | 12/12/2026 | Tắt hẳn VM `data-01` trong 4 phút, giảm RAM từ 6 xuống 4 GB | Offset Kafka tăng từ 24.328 lên 24.333, ISR còn 2, MinIO còn 4/6 ổ, stream không restart. API ngừng và publisher lỗi 2 lượt vì MongoDB nằm trên node này. Mọi pod sẵn sàng khoảng 49 giây sau khi VM bật lại. |
 | 12/12/2026 | Bỏ qua file cũ khi đọc Silver và Gold | Cửa sổ 24 giờ khớp số dòng và hash với cách đọc toàn bộ, mở 5.179 thay vì 20.749 file. Cùng với nâng CPU limit của MinIO từ 1 lên 3, chu kỳ công bố giảm từ hơn 10 phút còn khoảng 3 phút, analytics từ 14 phút còn 2 phút 41 giây. |
+| 21/12/2026 | Thêm dbt và Airflow mà không đổi pipeline | Tài khoản `airtraffic-dbt` nhận `AccessDenied` khi ghi vào `analytics/`, `stream-v2/` và khi đọc `stream-v2/`. Trên cụm, `dbt build` đạt 54/54 (13 node, 41 test) trong 8,6 giây, cả DAG khoảng 10 giây. Giờ đủ 12 cửa sổ của `fct_hourly_density` khớp `/api/overview` về số quan sát, đỉnh và số cửa sổ. `rpt_lambda_reconciliation` khớp 13.136/13.136 ô-cửa sổ trong 21 giờ chung của hai lớp. Một test cố ý lỗi làm DAG thất bại sau 1 lần thử lại và `latest/` giữ bản trước. So với trước khi triển khai, các pod của `airtraffic` không khởi động lại và lịch CronJob không đổi. |
 
 Lần đối chiếu Spark kiểm tra schema, từng dòng và số thực với sai số tuyệt đối
 và tương đối `1e-9`. Hai executor hoàn thành lần lượt 22 và 45 task. Kết quả

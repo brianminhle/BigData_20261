@@ -1,0 +1,33 @@
+name: airtraffic
+version: '2.0.0'
+config-version: 2
+profile: airtraffic
+
+# Thư mục run Spark đã hoàn tất (có _SUCCESS), dạng s3://airtraffic-states/analytics/recent-<id>.
+# Airflow truyền qua --vars; khi chạy tay dùng scripts/latest_runs.py.
+vars:
+  recent_run: ''
+  history_run: ''
+  # Ngưỡng z-score để coi một ô là bất thường so với baseline 1 giờ trước đó.
+  anomaly_zscore: 2.0
+
+on-run-start:
+  - "{{ check_spark_runs() }}"
+
+models:
+  airtraffic:
+    staging:
+      +materialized: view
+    marts:
+      # Mỗi mart ghi một file Parquet dưới external_root của profile.
+      +materialized: external
+      +format: parquet
+
+seeds:
+  airtraffic:
+    +column_types:
+      severity: integer
+
+tests:
+  airtraffic:
+    +severity: error

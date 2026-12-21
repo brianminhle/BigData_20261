@@ -23,7 +23,15 @@ flowchart LR
     batch --> publisher
     publisher --> mongo["MongoDB"]
     mongo --> api["API và dashboard"]
+    batch -. chỉ đọc .-> dbt["dbt marts"]
+    history -. chỉ đọc .-> dbt
+    dbt --> marts["MinIO airtraffic-marts"]
+    airflow["Airflow"] -. lịch, kiểm thử .-> dbt
+    airflow -. theo dõi .-> api
 ```
+
+Nét đứt là phần bổ sung: dbt chỉ đọc kết quả Spark, Airflow không điều khiển các
+CronJob. Bỏ hai thành phần này thì pipeline vẫn chạy như cũ.
 
 ## Tên thành phần và cách chạy
 
@@ -36,6 +44,8 @@ flowchart LR
 | Công bố kết quả | `airtraffic-publisher` | 1 pod, 2 luồng xử lý Spark |
 | API và dashboard | `airtraffic-api` | 1 pod phục vụ API và giao diện web |
 | Kiểm tra độ mới | `airtraffic-freshness` | CronJob mỗi 5 phút, gọi `/freshnessz` |
+| dbt marts | DAG `airtraffic_dbt_marts` | Airflow, phút 10, 25, 40, 55, namespace `airflow` |
+| Theo dõi pipeline | DAG `airtraffic_pipeline_health` | Airflow, mỗi 5 phút, chỉ đọc |
 
 `local[2]` là giá trị của tham số `--master`. Spark chạy tác vụ trên hai luồng
 trong pod của ứng dụng. Spark Structured Streaming và Công bố kết quả mỗi bên
@@ -170,6 +180,44 @@ Dashboard làm mới overview mỗi 30 giây. API dùng tài khoản MongoDB ch�
 Bộ lọc hỗ trợ `scope`, cùng `hours` hoặc cặp `start`/`end` căn theo 5 phút.
 Tham số sai trả HTTP 400, backend chưa sẵn sàng trả HTTP 503.
 
+## Tầng marts với dbt
+
+dbt (`dbt-duckdb`) đọc Parquet của run `recent-*` và `history-*` đã có `_SUCCESS`,
+rồi ghi mart thành Parquet vào bucket `airtraffic-marts`. Tầng này không thay cho
+publisher hay dashboard. Nó tạo bảng tổng hợp có kiểm thử để phân tích và đưa vào
+báo cáo. Model, test và cách chạy cục bộ có trong [dbt/README.md](../dbt/README.md).
+
+| Mart | Nguồn | Nội dung |
+| --- | --- | --- |
+| `fct_hourly_density` | `history/windows` | Mật độ toàn vùng theo giờ, tỷ lệ có vị trí và vị trí cũ |
+| `fct_cell_hotspots` | `analytics/density` | Ô đông nhất, số cửa sổ có z-score ≥ 2 |
+| `fct_quality_hourly` | `analytics/quality_long` | Tỷ lệ từng nhãn chất lượng theo giờ |
+| `fct_movement_hourly` | `analytics/movement` | Số đoạn, khoảng trống, tốc độ trung vị và p95 |
+| `rpt_lambda_reconciliation` | `analytics/density`, `history/cells` | Số ô khớp giữa speed layer và batch layer trong khoảng cả hai cùng phủ |
+
+`rpt_lambda_reconciliation` đo liên tục điều mà kiểm thử tích hợp của lớp lịch sử
+chỉ kiểm một lần trên dữ liệu tổng hợp: Gold của stream và cells dựng lại từ
+snapshot có cho cùng số máy bay trên từng ô và cửa sổ hay không.
+
+## Điều phối với Airflow
+
+Airflow 3 chạy trong namespace `airflow` với LocalExecutor (xem
+[triển khai](../deploy/k8s/README.md#airflow-và-dbt)). CronJob vẫn lập lịch cho Spark.
+Lớp lịch sử đọc thẳng snapshot nên không phụ thuộc phân tích recent, vì vậy không
+cần một DAG điều khiển chúng.
+
+`airtraffic_dbt_marts` theo mẫu write, audit, publish:
+
+1. `resolve_runs` chọn run hoàn tất mới nhất của mỗi loại. Task thất bại khi run cũ
+   hơn 2 giờ, bỏ qua khi marts đã dựng từ đúng các run này.
+2. `dbt_build` chạy seed, model và 41 test, ghi vào `runs/<stamp>/` kèm `run_results.json`.
+3. `publish` chép sang `latest/` và ghi `latest/_RUN.json` khi build đạt. Lần build lỗi
+   để lại `runs/<stamp>/` làm bằng chứng, `latest/` giữ bản trước. Giữ 24 lần build gần nhất.
+
+`airtraffic_pipeline_health` có ba task độc lập là `cronjobs`, `freshness` và `marts`,
+nên lưới DAG cho thấy phần nào trễ. Task `cronjobs` đọc `lastSuccessfulTime` của
+bốn CronJob qua Kubernetes API bằng Role chỉ đọc. Ngưỡng là khoảng ba chu kỳ lịch.
+
 ## Vị trí code
 
 Trong `src/airtraffic/`, bắt đầu từ `jobs/` để xem từng bước chạy.
@@ -185,3 +233,12 @@ Trong `src/airtraffic/`, bắt đầu từ `jobs/` để xem từng bước ch�
 
 API chạy qua `serving/server.py`. Các công cụ khởi tạo, chuyển snapshot và
 đối chiếu kết quả local nằm trong `scripts/` ở gốc repo.
+
+Ngoài `src/airtraffic/`:
+
+| Phần | Vị trí |
+| --- | --- |
+| Model, test và seed của dbt | `dbt/models/`, `dbt/tests/`, `dbt/seeds/` |
+| Chọn run Spark mới nhất | `dbt/scripts/latest_runs.py`, dùng chung cho dbt và DAG |
+| DAG Airflow | `airflow/dags/` |
+| Image và manifest | `deploy/images/airflow/`, `deploy/k8s/airflow/` |

@@ -26,6 +26,8 @@ mở dashboard.
 ## Tài liệu
 
 - [Pipeline OpenSky](docs/pipeline.md) gồm sơ đồ, xử lý dữ liệu và API.
+- [Tầng marts với dbt](dbt/README.md) dựng bảng tổng hợp và kiểm thử chất lượng từ kết quả Spark trên MinIO, chỉ đọc dữ liệu gốc.
+- [Airflow](deploy/k8s/README.md#airflow-và-dbt) chạy dbt theo lịch và theo dõi CronJob, độ mới dữ liệu, triển khai riêng.
 - [Vận hành và nghiệm thu](docs/operations.md) gồm cách truy cập, phục hồi và kết quả chạy thật.
 
 ## Kiểm thử

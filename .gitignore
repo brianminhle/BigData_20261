@@ -65,3 +65,7 @@ deploy/k8s/kubeconfig*
 /.impeccable/
 /.codex-build/
 /output/
+
+# Local report and scratch files
+/report/
+/tmp/

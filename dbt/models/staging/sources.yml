@@ -1,0 +1,31 @@
+version: 2
+
+# Kết quả Spark bất biến trên MinIO. dbt chỉ đọc; tài khoản airtraffic-dbt không có quyền ghi bucket này.
+sources:
+  - name: spark_recent
+    description: >
+      Một lần chạy batch recent đã hoàn tất (có _SUCCESS) dưới s3://airtraffic-states/analytics/,
+      tính từ Silver và Gold của Structured Streaming trong 24 giờ gần nhất.
+    config:
+      external_location: "read_parquet('{{ var('recent_run') | trim }}/{name}/**/*.parquet', hive_partitioning = true, union_by_name = true)"
+    tables:
+      - name: density
+        description: Mật độ theo ô 1° và cửa sổ 5 phút, kèm baseline 1 giờ và z-score.
+      - name: quality_long
+        description: Số quan sát theo trạng thái chất lượng mỗi cửa sổ.
+      - name: movement
+        description: Vị trí đã quan sát kèm đoạn chuyển động tới vị trí trước.
+
+  - name: spark_history
+    description: >
+      Một lần chạy history đã hoàn tất dưới s3://airtraffic-states/history/, dựng lại cửa sổ
+      đã đóng từ snapshot OpenSky lưu trữ (batch layer của kiến trúc Lambda).
+    config:
+      external_location: "read_parquet('{{ var('history_run') | trim }}/{name}/**/*.parquet', hive_partitioning = true, union_by_name = true)"
+    tables:
+      - name: windows
+        description: Tổng hợp toàn vùng theo cửa sổ 5 phút.
+      - name: cells
+        description: Số máy bay phân biệt theo ô 1° và cửa sổ 5 phút.
+      - name: coverage
+        description: Khoảng thời gian đã đóng đủ cửa sổ cho từng vùng.

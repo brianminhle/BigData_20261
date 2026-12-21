@@ -16,6 +16,7 @@ Khi thêm file, cập nhật `kustomization.yaml` tương ứng.
 | `pipeline/` | Cấu hình chung, collector, streaming, publisher, API và kiểm tra độ mới |
 | `spark-batch/` | Tài khoản, phân quyền, cấu hình Spark và hai CronJob phân tích, lịch sử |
 | `headlamp/` | Giao diện theo dõi cụm, triển khai riêng |
+| `airflow/` | Airflow, Postgres metadata và tài khoản MinIO cho dbt, triển khai riêng |
 
 Dùng `kubectl kustomize deploy/k8s/` để xem manifest trước khi triển khai.
 Sau khi chọn kubeconfig, dùng `kubectl apply -f deploy/k8s/kafka/services.yaml`
@@ -156,3 +157,83 @@ cảnh báo đang bật. Các rule trong `alerts.yaml`: đĩa gốc trên 80%, R
 target không scrape được, pod restart hơn 2 lần trong 30 phút, pod kẹt Pending,
 CronJob quá khoảng ba chu kỳ không thành công và Job freshness thất bại.
 Chưa có Alertmanager nên cảnh báo chỉ hiện trên Prometheus và Grafana.
+
+## Airflow và dbt
+
+Airflow chạy dbt để dựng tầng marts từ kết quả Spark (xem [dbt](../../dbt/README.md)) và
+theo dõi sức khỏe pipeline. Thành phần này chỉ bổ sung. `kubectl apply -k deploy/k8s/`
+không cài nó và nó không sửa tài nguyên nào của pipeline:
+
+| Ranh giới | Cách bảo đảm |
+| --- | --- |
+| Dữ liệu gốc | Tài khoản MinIO `airtraffic-dbt` chỉ đọc `analytics/` và `history/`, chỉ ghi bucket `airtraffic-marts` |
+| Lịch Spark | CronJob giữ nguyên. Airflow không tạo, sửa hay dừng Job |
+| Kubernetes | Role `airflow-pipeline-reader` trong `airtraffic` chỉ có `get`, `list`, `watch` |
+| Tài nguyên | Namespace `airflow`, đặt trên `data-02`, có giới hạn CPU và RAM |
+
+| Tài nguyên | Nội dung |
+| --- | --- |
+| `minio-dbt.yaml` | ConfigMap policy và Job `airtraffic-dbt-minio-setup` (namespace `airtraffic`) tạo bucket, policy, user. Chạy lại không đổi kết quả |
+| `rbac.yaml` | ServiceAccount `airflow` và Role chỉ đọc trong `airtraffic` |
+| `postgres.yaml` | Postgres 17 cho metadata, PV local 5 GiB tại `/srv/airtraffic/airflow-postgres` trên `data-02` |
+| `airflow.yaml` | Một Pod gồm `api-server`, `scheduler` (LocalExecutor) và `dag-processor` |
+
+Image `airtraffic-airflow:local` dựa trên `apache/airflow:3.4.1`, cài dbt trong venv
+`/opt/dbt` và chứa sẵn `dbt/` cùng `airflow/dags/`.
+
+| DAG | Lịch | Việc làm |
+| --- | --- | --- |
+| `airtraffic_dbt_marts` | Phút 10, 25, 40, 55 | Chọn run Spark mới nhất có `_SUCCESS`, `dbt build` ghi `airtraffic-marts/runs/<stamp>/`, chỉ chép sang `latest/` khi mọi test đạt. Bỏ qua khi run nguồn không đổi |
+| `airtraffic_pipeline_health` | Mỗi 5 phút | Kiểm tra lần thành công gần nhất của bốn CronJob, `/freshnessz` của API và tuổi của marts |
+
+### Triển khai lần đầu
+
+Trên máy quản trị, tạo các file sau trong `deploy/k8s/local/`:
+
+| File | Nội dung |
+| --- | --- |
+| `dbt-credentials.env` | `DBT_S3_ACCESS_KEY_ID=airtraffic-dbt`, `DBT_S3_SECRET_ACCESS_KEY` |
+| `airflow-secrets.env` | `POSTGRES_PASSWORD`, `AIRFLOW__DATABASE__SQL_ALCHEMY_CONN`, `AIRFLOW__API_AUTH__JWT_SECRET`, `AIRFLOW__API__SECRET_KEY`, `AIRFLOW__CORE__FERNET_KEY` |
+| `airflow-passwords.json` | `{"admin": "<mật khẩu>"}` cho tài khoản UI |
+
+URI Postgres có dạng
+`postgresql+psycopg2://airflow:<mật khẩu percent-encode>@airflow-postgres.airflow.svc.cluster.local:5432/airflow`.
+
+```bash
+export KUBECONFIG="$PWD/deploy/k8s/kubeconfig"
+# Thư mục PV trên data-02, thuộc UID/GID 70 của image postgres:alpine.
+ssh airtraffic@10.77.10.23 'sudo install -d -m 700 -o 70 -g 70 /srv/airtraffic/airflow-postgres'
+
+# Build và nạp image vào containerd trên data-02.
+make airflow-test
+docker save airtraffic-airflow:local | gzip -1 | ssh airtraffic@10.77.10.23 'gzip -dc | sudo ctr -n k8s.io images import -'
+
+kubectl -n airtraffic create secret generic airtraffic-dbt-credentials --from-env-file=deploy/k8s/local/dbt-credentials.env
+kubectl apply -f deploy/k8s/airflow/namespace.yaml
+kubectl -n airflow create secret generic airtraffic-dbt-credentials --from-env-file=deploy/k8s/local/dbt-credentials.env
+kubectl -n airflow create secret generic airflow-secrets --from-env-file=deploy/k8s/local/airflow-secrets.env
+kubectl -n airflow create secret generic airflow-auth --from-file=passwords.json=deploy/k8s/local/airflow-passwords.json
+kubectl apply -k deploy/k8s/airflow/
+kubectl -n airflow rollout status deployment/airflow
+kubectl -n airflow port-forward service/airflow-api-server 18090:8080
+```
+
+Mở `http://localhost:18090/` và đăng nhập `admin`. Hai DAG được bật ngay khi nạp
+(`DAGS_ARE_PAUSED_AT_CREATION=False`).
+
+Khi sửa DAG hoặc model dbt, build lại image, nạp lại vào `data-02` rồi chạy
+`kubectl -n airflow rollout restart deployment/airflow`. Log task nằm trong `emptyDir`
+của Pod, nên mất khi Pod được tạo lại. `run_results.json` của từng lần build vẫn còn
+trên MinIO.
+
+### Gỡ bỏ
+
+```bash
+kubectl delete -k deploy/k8s/airflow/          # Namespace airflow, Role, PV và Job thiết lập
+kubectl -n airtraffic delete secret airtraffic-dbt-credentials
+```
+
+PV dùng `Retain`, nên dữ liệu Postgres vẫn nằm trên `data-02` cho đến khi xóa thư mục.
+User, policy và bucket `airtraffic-marts` trên MinIO còn lại. Xóa bằng
+`mc admin user remove`, `mc admin policy remove` và `mc rb --force` với tài khoản root.
+Pipeline không phụ thuộc vào bất kỳ thành phần nào trong số này.

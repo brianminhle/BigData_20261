@@ -1,0 +1,77 @@
+version: 2
+
+models:
+  - name: stg_recent_density
+    description: Gold streaming đã ép kiểu, một dòng là một ô 1° trong một cửa sổ 5 phút.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, window_start, cell_lat_min, cell_lon_min]
+    columns:
+      - name: scope_id
+        data_tests: [not_null]
+      - name: window_start
+        data_tests: [not_null]
+      - name: distinct_aircraft
+        data_tests:
+          - not_null
+          - value_between:
+              arguments: {min_value: 1}
+
+  - name: stg_recent_quality
+    description: Số quan sát theo trạng thái chất lượng mỗi cửa sổ.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, window_start, quality_status]
+    columns:
+      - name: quality_status
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('quality_status')
+                field: quality_status
+      - name: observations
+        data_tests:
+          - not_null
+          - value_between:
+              arguments: {min_value: 0}
+
+  - name: stg_recent_movement
+    description: Vị trí đã quan sát của từng máy bay kèm đoạn tới vị trí trước.
+    columns:
+      - name: observation_id
+        data_tests: [not_null, unique]
+      - name: icao24
+        data_tests: [not_null]
+      - name: distance_m
+        data_tests:
+          - value_between:
+              arguments: {min_value: 0}
+
+  - name: stg_history_windows
+    description: Tổng hợp toàn vùng theo cửa sổ 5 phút từ batch layer.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, window_start]
+    columns:
+      - name: observations
+        data_tests:
+          - not_null
+          - value_between:
+              arguments: {min_value: 1}
+
+  - name: stg_history_cells
+    description: Số máy bay phân biệt theo ô 1° và cửa sổ 5 phút từ batch layer.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [scope_id, window_start, cell_lat_min, cell_lon_min]
+
+  - name: stg_history_coverage
+    description: Khoảng thời gian lần chạy history đã đóng đủ cửa sổ.
+    columns:
+      - name: scope_id
+        data_tests: [not_null, unique]

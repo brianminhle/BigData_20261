@@ -34,3 +34,22 @@ dashboard-serve:
 dashboard-static:
 	cp src/airtraffic/serving/static/index.html src/airtraffic/serving/static/app.js \
 		src/airtraffic/serving/static/style.css deploy/k8s/pipeline/dashboard-static/
+
+# Airflow và dbt cho tầng marts, triển khai riêng (xem deploy/k8s/README.md#airflow-và-dbt).
+.PHONY: airflow-build airflow-test dbt-build-local
+
+AIRFLOW_IMAGE := airtraffic-airflow:local
+
+airflow-build:
+	DOCKER_BUILDKIT=1 docker build -f deploy/images/airflow/Dockerfile -t $(AIRFLOW_IMAGE) .
+
+# Nạp DAG trong image; thất bại nếu có lỗi import hoặc thiếu DAG.
+airflow-test: airflow-build
+	docker run --rm -e AIRFLOW__CORE__LOAD_EXAMPLES=False $(AIRFLOW_IMAGE) bash -c \
+		'airflow db migrate >/dev/null && python -c "from airflow.dag_processing.dagbag import DagBag; b = DagBag(\"/opt/airflow/dags\"); print(sorted(b.dags), b.import_errors); raise SystemExit(1 if b.import_errors or len(b.dags) != 2 else 0)"'
+
+# Cần port-forward MinIO ở cổng 19000 và deploy/k8s/local/dbt-credentials.env.
+dbt-build-local:
+	cd dbt && set -a && . ../deploy/k8s/local/dbt-credentials.env && set +a && \
+		.venv/bin/python scripts/latest_runs.py --max-age-seconds 7200 > runs.json && \
+		.venv/bin/dbt build --profiles-dir . --vars "$$(cat runs.json)"

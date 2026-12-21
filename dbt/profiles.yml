@@ -1,0 +1,24 @@
+# Đọc Parquet của Spark trên MinIO bằng tài khoản airtraffic-dbt (chỉ đọc airtraffic-states,
+# chỉ ghi airtraffic-marts). Không có giá trị bí mật trong file này.
+airtraffic:
+  target: lake
+  outputs:
+    lake:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', 'report.duckdb') }}"
+      threads: 2
+      extensions:
+        - httpfs
+        - parquet
+      settings:
+        extension_directory: "{{ env_var('DBT_DUCKDB_EXTENSIONS', '.duckdb_extensions') }}"
+      # Cục bộ: ghi mart ra target/ (dbt luôn tạo thư mục này). Airflow đặt s3://airtraffic-marts/runs/<run>.
+      external_root: "{{ env_var('DBT_EXTERNAL_ROOT', 'target') }}"
+      secrets:
+        - type: s3
+          key_id: "{{ env_var('DBT_S3_ACCESS_KEY_ID') }}"
+          secret: "{{ env_var('DBT_S3_SECRET_ACCESS_KEY') }}"
+          endpoint: "{{ env_var('DBT_S3_ENDPOINT', '127.0.0.1:19000') }}"
+          url_style: path
+          use_ssl: false
+          region: us-east-1

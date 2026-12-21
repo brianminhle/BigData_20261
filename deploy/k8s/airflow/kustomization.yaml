@@ -1,0 +1,11 @@
+# Triển khai riêng, không nằm trong deploy/k8s/kustomization.yaml:
+#   kubectl apply -k deploy/k8s/airflow/
+# Cần tạo trước các Secret theo deploy/k8s/README.md (mục Airflow và dbt).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - minio-dbt.yaml
+  - rbac.yaml
+  - postgres.yaml
+  - airflow.yaml

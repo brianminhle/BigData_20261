@@ -1,0 +1,8 @@
+/.user.yml
+/target/
+/logs/
+/dbt_packages/
+/report.duckdb*
+/.duckdb_extensions/
+/.venv/
+/runs.json

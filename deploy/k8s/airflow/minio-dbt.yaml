@@ -1,0 +1,106 @@
+# Tài khoản MinIO riêng cho dbt: chỉ đọc kết quả Spark, chỉ ghi bucket airtraffic-marts.
+# Job chạy trong namespace airtraffic để dùng Secret root sẵn có; chạy lại không đổi kết quả.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airtraffic-dbt-minio-policy
+  namespace: airtraffic
+data:
+  policy.json: |
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Sid": "ListSparkOutputs",
+          "Effect": "Allow",
+          "Action": ["s3:ListBucket", "s3:GetBucketLocation"],
+          "Resource": ["arn:aws:s3:::airtraffic-states"]
+        },
+        {
+          "Sid": "ReadSparkRuns",
+          "Effect": "Allow",
+          "Action": ["s3:GetObject"],
+          "Resource": [
+            "arn:aws:s3:::airtraffic-states/analytics/*",
+            "arn:aws:s3:::airtraffic-states/history/*"
+          ]
+        },
+        {
+          "Sid": "OwnMarts",
+          "Effect": "Allow",
+          "Action": ["s3:*"],
+          "Resource": ["arn:aws:s3:::airtraffic-marts", "arn:aws:s3:::airtraffic-marts/*"]
+        }
+      ]
+    }
+  setup.sh: |
+    set -eu
+    mc alias set root http://minio.airtraffic.svc.cluster.local:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
+    mc mb --ignore-existing root/airtraffic-marts
+    mc admin policy create root airtraffic-dbt /etc/dbt-policy/policy.json
+    mc admin user add root "$DBT_S3_ACCESS_KEY_ID" "$DBT_S3_SECRET_ACCESS_KEY"
+    # attach báo lỗi khi policy đã gắn từ lần chạy trước; chỉ bỏ qua đúng lỗi đó.
+    if ! out=$(mc admin policy attach root airtraffic-dbt --user "$DBT_S3_ACCESS_KEY_ID" 2>&1); then
+      echo "$out" | grep -qi 'already' || { echo "$out"; exit 1; }
+    fi
+    mc admin user info root "$DBT_S3_ACCESS_KEY_ID" | grep -i policy
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: airtraffic-dbt-minio-setup
+  namespace: airtraffic
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: setup
+        image: bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+        command: ["/bin/bash", "/etc/dbt-policy/setup.sh"]
+        env:
+        - name: HOME
+          value: /tmp
+        - name: MC_CONFIG_DIR
+          value: /tmp/mc
+        envFrom:
+        - secretRef:
+            name: airtraffic-minio-root
+        - secretRef:
+            name: airtraffic-dbt-credentials
+        resources:
+          limits:
+            cpu: 200m
+            memory: 128Mi
+          requests:
+            cpu: 20m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - name: policy
+          mountPath: /etc/dbt-policy
+          readOnly: true
+        - name: temporary
+          mountPath: /tmp
+      nodeSelector:
+        airtraffic.io/pool: compute
+      restartPolicy: OnFailure
+      securityContext:
+        runAsUser: 1001
+        runAsGroup: 1001
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: policy
+        configMap:
+          name: airtraffic-dbt-minio-policy
+      - name: temporary
+        emptyDir:
+          sizeLimit: 64Mi

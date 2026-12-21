@@ -1,0 +1,33 @@
+# Airflow chỉ được xem CronJob, Job và Pod của pipeline; không có quyền tạo, sửa hay xóa.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: airflow
+  namespace: airflow
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: airflow-pipeline-reader
+  namespace: airtraffic
+rules:
+- apiGroups: [batch]
+  resources: [cronjobs, jobs]
+  verbs: [get, list, watch]
+- apiGroups: ['']
+  resources: [pods]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: airflow-pipeline-reader
+  namespace: airtraffic
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: airflow-pipeline-reader
+subjects:
+- kind: ServiceAccount
+  name: airflow
+  namespace: airflow
