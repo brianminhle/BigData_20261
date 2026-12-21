@@ -1,0 +1,36 @@
+# Monitoring stack, deployed separately from the pipeline:
+#   kubectl apply -k deploy/k8s/monitoring/
+# Grafana's admin password comes from Secret monitoring/grafana-admin (not in git), see README.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - metrics-server.yaml          # upstream components.yaml v0.9.2, patched below
+  - node-exporter.yaml
+  - kube-state-metrics.yaml
+  - prometheus.yaml
+  - grafana.yaml
+configMapGenerator:
+  - name: prometheus-rules
+    namespace: monitoring
+    files:
+      - alerts.yaml
+  - name: grafana-dashboards
+    namespace: monitoring
+    files:
+      - dashboards/airtraffic-cluster.json
+generatorOptions:
+  disableNameSuffixHash: false
+patches:
+  # kubeadm kubelets serve self-signed certificates; keep metrics-server small and on data-01.
+  - target: {kind: Deployment, name: metrics-server, namespace: kube-system}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --kubelet-insecure-tls
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 128Mi}}
+      - op: add
+        path: /spec/template/spec/nodeSelector/kubernetes.io~1hostname
+        value: airtraffic-worker-data-01

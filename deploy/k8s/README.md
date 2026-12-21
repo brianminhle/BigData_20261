@@ -133,3 +133,26 @@ kubectl -n headlamp port-forward service/headlamp 4466:80
 Mở `http://localhost:4466/`, dán token và chọn namespace `airtraffic` để xem pod,
 CronJob, Job, log và sự kiện. CronJob `airtraffic-freshness` bổ sung kiểm tra độ
 mới của dữ liệu: Job thất bại khi snapshot mới nhất cũ hơn 15 phút.
+
+## Prometheus và Grafana
+
+`deploy/k8s/monitoring/` triển khai riêng, không nằm trong danh sách chính:
+metrics-server (cho `kubectl top`), node-exporter trên cả bốn node, kube-state-metrics,
+Prometheus và Grafana. Trừ node-exporter, mọi pod chạy trên `data-01`. Prometheus
+giữ 48 giờ (tối đa 3 GB) trong `/srv/airtraffic/prometheus` của `data-01`.
+Cả bộ dùng khoảng 250 MiB RAM.
+
+```bash
+kubectl create namespace monitoring
+kubectl -n monitoring create secret generic grafana-admin --from-literal=password='<mật khẩu>'
+kubectl apply -k deploy/k8s/monitoring/
+kubectl -n monitoring port-forward service/grafana 3000:3000        # tài khoản admin
+kubectl -n monitoring port-forward service/prometheus 9090:9090     # tùy chọn
+```
+
+Dashboard `Airtraffic cluster` có đĩa, RAM và CPU theo node, RAM và CPU theo pod,
+thời gian từ lần chạy thành công gần nhất của từng CronJob, số lần restart và
+cảnh báo đang bật. Các rule trong `alerts.yaml`: đĩa gốc trên 80%, RAM node trên 90%,
+target không scrape được, pod restart hơn 2 lần trong 30 phút, pod kẹt Pending,
+CronJob quá khoảng ba chu kỳ không thành công và Job freshness thất bại.
+Chưa có Alertmanager nên cảnh báo chỉ hiện trên Prometheus và Grafana.

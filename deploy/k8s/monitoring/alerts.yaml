@@ -1,0 +1,52 @@
+groups:
+  - name: airtraffic-nodes
+    rules:
+      - alert: NodeDiskAbove80
+        expr: 100 * (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) > 80
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Root disk of {{ $labels.instance }} is {{ $value | printf \"%.0f\" }}% full"
+      - alert: NodeMemoryAbove90
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Memory of {{ $labels.instance }} is {{ $value | printf \"%.0f\" }}% used"
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} target {{ $labels.instance }} is down"
+
+  - name: airtraffic-pipeline
+    rules:
+      - alert: PodRestarting
+        expr: increase(kube_pod_container_status_restarts_total{namespace=~"airtraffic|airflow|monitoring"}[30m]) > 2
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} restarted {{ $value | printf \"%.0f\" }} times in 30 min"
+      - alert: PodStuckPending
+        expr: sum by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Unknown", namespace=~"airtraffic|airflow|monitoring"}) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.namespace }}/{{ $labels.pod }} has not started for 10 min"
+      # About three schedule periods without a successful run.
+      - alert: CronJobStale
+        expr: |
+          (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob="collect-opensky-states"}) > 600
+          or (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob=~"airtraffic-history|airtraffic-recent-analytics"}) > 2700
+          or (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob="airtraffic-freshness"}) > 900
+        labels: {severity: critical}
+        annotations:
+          summary: "CronJob {{ $labels.cronjob }} has not succeeded for {{ $value | humanizeDuration }}"
+      # The freshness Job fails when the newest snapshot on the dashboard is older than 15 min.
+      - alert: DashboardDataStale
+        expr: |
+          kube_job_status_failed{namespace="airtraffic", job_name=~"airtraffic-freshness-.*"} > 0
+          and on (job_name) (time() - kube_job_status_start_time{namespace="airtraffic"}) < 900
+        labels: {severity: critical}
+        annotations:
+          summary: "Freshness check {{ $labels.job_name }} failed: dashboard data older than 15 min"
