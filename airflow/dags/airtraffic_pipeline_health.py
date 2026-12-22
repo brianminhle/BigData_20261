@@ -1,22 +1,24 @@
 """Read-only health view of the OpenSky pipeline.
 
 Each task checks one part, so the grid shows which part is late:
-- cronjobs:  every CronJob in namespace `airtraffic` is enabled and succeeded recently
-             (Kubernetes API with a get/list-only Role).
+- cronjobs:  every CronJob in namespace `airtraffic` succeeded recently and is enabled,
+             except the two Spark ones: they are templates started by `airtraffic_batch`.
 - freshness: the API's /freshnessz reports a recent snapshot.
 - marts:     the dbt marts were published recently.
+- daily:     the daily analysis covers one of the last two complete days.
 
 Nothing here starts, stops or changes a pipeline component.
 """
 
 import json
 import os
-import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.error import HTTPError
 from urllib.request import urlopen
+from zoneinfo import ZoneInfo
 
 from airflow.sdk import dag, task
+from marts_store import read_json, s3 as marts_s3
 
 NAMESPACE = 'airtraffic'
 API_URL = os.getenv('AIRTRAFFIC_API_URL', 'http://airtraffic-api.airtraffic.svc.cluster.local:18080')
@@ -27,6 +29,8 @@ MAX_SUCCESS_AGE = {
     'airtraffic-history': timedelta(minutes=50),
     'airtraffic-freshness': timedelta(minutes=20),
 }
+# Airflow chạy hai job Spark từ khuôn CronJob, nên lịch của chúng được tắt có chủ đích.
+STARTED_BY_AIRFLOW = {'airtraffic-recent-analytics', 'airtraffic-history'}
 MAX_MARTS_AGE = timedelta(minutes=50)
 
 
@@ -61,7 +65,7 @@ def airtraffic_pipeline_health():
             age = (now - last) if last else None
             report[name] = {'suspended': bool(job.spec.suspend), 'schedule': job.spec.schedule,
                             'last_success_age_s': int(age.total_seconds()) if age else None}
-            if job.spec.suspend:
+            if job.spec.suspend and name not in STARTED_BY_AIRFLOW:
                 problems.append(f'{name}: suspended')
             elif age is None or age > limit:
                 problems.append(f'{name}: last success {report[name]["last_success_age_s"]} s ago (limit {int(limit.total_seconds())} s)')
@@ -82,23 +86,31 @@ def airtraffic_pipeline_health():
 
     @task(execution_timeout=timedelta(minutes=1))
     def marts():
-        sys.path.insert(0, os.path.join(os.getenv('DBT_PROJECT_DIR', '/opt/airflow/dbt'), 'scripts'))
-        from latest_runs import s3_client
-
-        s3 = s3_client()
-        try:
-            record = json.loads(s3.get_object(Bucket='airtraffic-marts', Key='latest/_RUN.json')['Body'].read())
-        except s3.exceptions.NoSuchKey:
-            raise RuntimeError('No marts published yet (latest/_RUN.json missing)') from None
+        record = read_json(marts_s3(), 'latest/_RUN.json')
+        if record is None:
+            raise RuntimeError('No marts published yet (latest/_RUN.json missing)')
         age = datetime.now(timezone.utc) - datetime.fromisoformat(record['published_at'])
         print(json.dumps({'stamp': record['stamp'], 'age_s': int(age.total_seconds()), 'dbt': record['dbt']}))
         if age > MAX_MARTS_AGE:
             raise RuntimeError(f'Marts last published {int(age.total_seconds())} s ago')
         return record['stamp']
 
+    @task(execution_timeout=timedelta(minutes=1))
+    def daily():
+        record = read_json(marts_s3(), 'daily/latest.json')
+        if record is None:
+            raise RuntimeError('No daily analysis published yet (daily/latest.json missing)')
+        behind = (datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).date() - date.fromisoformat(record['day'])).days
+        print(json.dumps(record, indent=2))
+        # 1 = hôm qua; 2 = hôm kia, bình thường trước khi lượt 01:20 chạy xong.
+        if behind > 2:
+            raise RuntimeError(f'Newest daily analysis is for {record["day"]}, {behind} days ago')
+        return record['day']
+
     cronjobs()
     freshness()
     marts()
+    daily()
 
 
 airtraffic_pipeline_health()

@@ -22,7 +22,8 @@ data:
           "Action": ["s3:GetObject"],
           "Resource": [
             "arn:aws:s3:::airtraffic-states/analytics/*",
-            "arn:aws:s3:::airtraffic-states/history/*"
+            "arn:aws:s3:::airtraffic-states/history/*",
+            "arn:aws:s3:::airtraffic-states/milestone/*"
           ]
         },
         {

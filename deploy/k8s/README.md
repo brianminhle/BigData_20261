@@ -14,7 +14,7 @@ Khi thêm file, cập nhật `kustomization.yaml` tương ứng.
 | `minio/` | StatefulSet, hai Service, sáu PV và Job tạo bucket |
 | `mongodb/` | StatefulSet, Service, PV và ConfigMap khởi tạo |
 | `pipeline/` | Cấu hình chung, collector, streaming, publisher, API và kiểm tra độ mới |
-| `spark-batch/` | Tài khoản, phân quyền, cấu hình Spark và hai CronJob phân tích, lịch sử |
+| `spark-batch/` | Tài khoản, phân quyền, cấu hình Spark và hai CronJob phân tích, lịch sử làm khuôn cho Airflow |
 | `headlamp/` | Giao diện theo dõi cụm, triển khai riêng |
 | `airflow/` | Airflow, Postgres metadata và tài khoản MinIO cho dbt, triển khai riêng |
 
@@ -71,10 +71,12 @@ kubectl apply -k deploy/k8s/
 ```
 
 Mỗi lần apply, bốn CronJob về trạng thái tạm dừng. Khi Job tạo topic và bucket
-đã hoàn tất, bật lịch và mở dashboard ở `http://localhost:18081/`.
+đã hoàn tất, bật lịch thu thập và kiểm tra độ mới. Hai CronJob Spark giữ trạng thái tạm
+dừng vì [Airflow](#airflow-và-dbt) tạo Job từ khuôn của chúng. Nếu không cài Airflow, bật cả
+`airtraffic-recent-analytics` và `airtraffic-history`. Sau đó mở dashboard ở `http://localhost:18081/`.
 
 ```bash
-for job in collect-opensky-states airtraffic-recent-analytics airtraffic-history airtraffic-freshness; do
+for job in collect-opensky-states airtraffic-freshness; do
   kubectl -n airtraffic patch cronjob "$job" --type=merge -p '{"spec":{"suspend":false}}'
 done
 kubectl -n airtraffic port-forward service/airtraffic-api 18081:18080
@@ -160,21 +162,22 @@ Chưa có Alertmanager nên cảnh báo chỉ hiện trên Prometheus và Grafan
 
 ## Airflow và dbt
 
-Airflow chạy dbt để dựng tầng marts từ kết quả Spark (xem [dbt](../../dbt/README.md)) và
-theo dõi sức khỏe pipeline. Thành phần này chỉ bổ sung. `kubectl apply -k deploy/k8s/`
-không cài nó và nó không sửa tài nguyên nào của pipeline:
+Airflow điều phối tầng batch: chạy hai job Spark, dựng và kiểm thử marts bằng
+[dbt](../../dbt/README.md), công bố kết quả, phân tích đồ thị và dự báo theo ngày, đồng thời theo dõi sức khỏe pipeline. Triển khai
+riêng, sau `kubectl apply -k deploy/k8s/`. Thu thập, streaming, publisher và API không phụ
+thuộc Airflow:
 
 | Ranh giới | Cách bảo đảm |
 | --- | --- |
-| Dữ liệu gốc | Tài khoản MinIO `airtraffic-dbt` chỉ đọc `analytics/` và `history/`, chỉ ghi bucket `airtraffic-marts` |
-| Lịch Spark | CronJob giữ nguyên. Airflow không tạo, sửa hay dừng Job |
-| Kubernetes | Role `airflow-pipeline-reader` trong `airtraffic` chỉ có `get`, `list`, `watch` |
+| Dữ liệu gốc | Tài khoản MinIO `airtraffic-dbt` chỉ đọc `analytics/`, `history/` và `milestone/`, chỉ ghi bucket `airtraffic-marts` |
+| Job Spark | Airflow tạo Job từ khuôn CronJob, không sửa hay xóa. Job kẹt bị `activeDeadlineSeconds` (900 giây) dừng |
+| Kubernetes | Role `airflow-pipeline-runner` trong `airtraffic`: đọc CronJob, Job, Pod, log và tạo Job. Quyền tạo Job cho phép chạy Pod bất kỳ trong namespace, nên chỉ quản trị viên được sửa DAG |
 | Tài nguyên | Namespace `airflow`, đặt trên `data-02`, có giới hạn CPU và RAM |
 
 | Tài nguyên | Nội dung |
 | --- | --- |
 | `minio-dbt.yaml` | ConfigMap policy và Job `airtraffic-dbt-minio-setup` (namespace `airtraffic`) tạo bucket, policy, user. Chạy lại không đổi kết quả |
-| `rbac.yaml` | ServiceAccount `airflow` và Role chỉ đọc trong `airtraffic` |
+| `rbac.yaml` | ServiceAccount `airflow` và Role đọc, tạo Job trong `airtraffic` |
 | `postgres.yaml` | Postgres 17 cho metadata, PV local 5 GiB tại `/srv/airtraffic/airflow-postgres` trên `data-02` |
 | `airflow.yaml` | Một Pod gồm `api-server`, `scheduler` (LocalExecutor) và `dag-processor` |
 
@@ -183,8 +186,11 @@ Image `airtraffic-airflow:local` dựa trên `apache/airflow:3.4.1`, cài dbt tr
 
 | DAG | Lịch | Việc làm |
 | --- | --- | --- |
-| `airtraffic_dbt_marts` | Phút 10, 25, 40, 55 | Chọn run Spark mới nhất có `_SUCCESS`, `dbt build` ghi `airtraffic-marts/runs/<stamp>/`, chỉ chép sang `latest/` khi mọi test đạt. Bỏ qua khi run nguồn không đổi |
-| `airtraffic_pipeline_health` | Mỗi 5 phút | Kiểm tra lần thành công gần nhất của bốn CronJob, `/freshnessz` của API và tuổi của marts |
+| `airtraffic_batch` | Phút 0, 15, 30, 45 | Chạy Spark recent rồi Spark history, chọn run mới nhất có `_SUCCESS`, `dbt build` ghi `airtraffic-marts/runs/<stamp>/`, chỉ chép sang `latest/` khi mọi test đạt |
+| `airtraffic_daily` | 01:20 giờ Việt Nam | Phân tích đồ thị chuyển ô, PageRank và dự báo cho ngày hôm trước, kiểm tra báo cáo rồi ghi `airtraffic-marts/daily/`. Chạy lại được cho từng ngày |
+| `airtraffic_pipeline_health` | Mỗi 5 phút | Kiểm tra lần thành công gần nhất của bốn CronJob, `/freshnessz` của API, tuổi của marts và của phân tích theo ngày |
+
+Pool `spark_batch` (một chỗ, tạo khi Pod khởi động) giữ cho mỗi lúc chỉ có một ứng dụng Spark batch.
 
 ### Triển khai lần đầu
 
@@ -218,7 +224,7 @@ kubectl -n airflow rollout status deployment/airflow
 kubectl -n airflow port-forward service/airflow-api-server 18090:8080
 ```
 
-Mở `http://localhost:18090/` và đăng nhập `admin`. Hai DAG được bật ngay khi nạp
+Mở `http://localhost:18090/` và đăng nhập `admin`. Ba DAG được bật ngay khi nạp
 (`DAGS_ARE_PAUSED_AT_CREATION=False`).
 
 Khi sửa DAG hoặc model dbt, build lại image, nạp lại vào `data-02` rồi chạy

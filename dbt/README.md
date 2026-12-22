@@ -2,13 +2,13 @@
 
 dbt dựng tầng marts bằng SQL từ kết quả Spark đã lưu trên MinIO. DuckDB (`dbt-duckdb`)
 đọc thẳng Parquet qua S3, nên không cần Spark Thrift Server hay kho dữ liệu riêng.
-Trên cụm, Airflow chạy dbt theo lịch (xem [Airflow](../deploy/k8s/README.md#airflow-và-dbt)).
+Trên cụm, Airflow chạy dbt ngay sau hai job Spark batch (xem [Airflow](../deploy/k8s/README.md#airflow-và-dbt)).
 
 dbt chỉ **đọc** dữ liệu gốc. Tài khoản MinIO `airtraffic-dbt` có các quyền sau:
 
 | Bucket hoặc đường dẫn | Quyền |
 | --- | --- |
-| `airtraffic-states/analytics/*`, `airtraffic-states/history/*` | Liệt kê và đọc |
+| `airtraffic-states/analytics/*`, `history/*`, `milestone/*` | Liệt kê và đọc |
 | `airtraffic-states/stream-v2/*`, `snapshots/*` và phần còn lại | Không đọc, không ghi |
 | `airtraffic-marts/*` | Toàn quyền (đầu ra của dbt) |
 
@@ -77,6 +77,7 @@ Airflow chỉ cập nhật `latest/` sau khi mọi test đạt (write, audit, pu
 | `airtraffic-marts/runs/<stamp>/*.parquet` | Mart của từng lần build, kể cả lần test thất bại |
 | `airtraffic-marts/runs/<stamp>/run_results.json` | Kết quả từng model và test |
 | `airtraffic-marts/latest/*.parquet` | Bản mới nhất đã qua kiểm thử |
+| `airtraffic-marts/daily/*.json` | Tóm tắt phân tích theo ngày, do DAG `airtraffic_daily` ghi, không qua dbt |
 | `airtraffic-marts/latest/_RUN.json` | Run Spark nguồn, tuổi dữ liệu, số test đạt, thời điểm công bố |
 
 `fct_hourly_density` thay cho báo cáo `hourly_density` dựng từ JSON của API trước đây.

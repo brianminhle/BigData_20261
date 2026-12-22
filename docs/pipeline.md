@@ -23,15 +23,22 @@ flowchart LR
     batch --> publisher
     publisher --> mongo["MongoDB"]
     mongo --> api["API và dashboard"]
-    batch -. chỉ đọc .-> dbt["dbt marts"]
-    history -. chỉ đọc .-> dbt
+    batch --> dbt["dbt marts"]
+    history --> dbt
     dbt --> marts["MinIO airtraffic-marts"]
-    airflow["Airflow"] -. lịch, kiểm thử .-> dbt
+    airflow["Airflow"] -. điều phối .-> batch
+    airflow -. điều phối .-> history
+    airflow -. điều phối .-> dbt
+    silver --> daily["Phân tích theo ngày"]
+    gold --> daily
+    daily --> marts
+    airflow -. điều phối .-> daily
     airflow -. theo dõi .-> api
 ```
 
-Nét đứt là phần bổ sung: dbt chỉ đọc kết quả Spark, Airflow không điều khiển các
-CronJob. Bỏ hai thành phần này thì pipeline vẫn chạy như cũ.
+Nét đứt là điều khiển, nét liền là dữ liệu. Airflow điều phối toàn bộ tầng batch.
+Kubernetes giữ các thành phần chạy liên tục (streaming, publisher, API) và hai CronJob
+ngắn (thu thập, kiểm tra độ mới), nên dữ liệu vẫn vào hệ thống khi Airflow dừng.
 
 ## Tên thành phần và cách chạy
 
@@ -39,12 +46,13 @@ CronJob. Bỏ hai thành phần này thì pipeline vẫn chạy như cũ.
 | --- | --- | --- |
 | Thu thập OpenSky | `collect-opensky-states` | CronJob mỗi 2 phút |
 | Spark Structured Streaming | `airtraffic-stream` | 1 pod, 2 luồng xử lý Spark |
-| Spark Batch | `airtraffic-recent-analytics` | 1 pod driver điều phối và 2 pod executor chạy tác vụ trên hai worker |
-| Lớp lịch sử | `airtraffic-history` | CronJob phút 3, 18, 33, 48, Spark `local[2]` |
+| Spark Batch | `airtraffic-recent-analytics` | Airflow mỗi 15 phút, 1 pod driver điều phối và 2 pod executor chạy tác vụ trên hai worker |
+| Lớp lịch sử | `airtraffic-history` | Airflow, ngay sau Spark Batch, Spark `local[2]` |
 | Công bố kết quả | `airtraffic-publisher` | 1 pod, 2 luồng xử lý Spark |
 | API và dashboard | `airtraffic-api` | 1 pod phục vụ API và giao diện web |
 | Kiểm tra độ mới | `airtraffic-freshness` | CronJob mỗi 5 phút, gọi `/freshnessz` |
-| dbt marts | DAG `airtraffic_dbt_marts` | Airflow, phút 10, 25, 40, 55, namespace `airflow` |
+| Điều phối batch và dbt marts | DAG `airtraffic_batch` | Airflow, phút 0, 15, 30, 45, namespace `airflow` |
+| Phân tích theo ngày | DAG `airtraffic_daily` | Airflow, 01:20 mỗi ngày giờ Việt Nam |
 | Theo dõi pipeline | DAG `airtraffic_pipeline_health` | Airflow, mỗi 5 phút, chỉ đọc |
 
 `local[2]` là giá trị của tham số `--master`. Spark chạy tác vụ trên hai luồng
@@ -106,7 +114,7 @@ vì một ICAO có thể xuất hiện ở nhiều ô.
 
 ## Spark Batch
 
-CronJob gọi `jobs/batch.py recent` mỗi 15 phút, phân tích 24 giờ tính theo snapshot mới nhất. Driver
+Airflow chạy `jobs/batch.py recent` mỗi 15 phút, phân tích 24 giờ tính theo snapshot mới nhất. Driver
 Spark tạo hai executor pod. Chế độ phân tích khoảng riêng dùng
 `src/airtraffic/jobs/batch.py` với `--start`, `--end` và `--output`.
 Mốc thời gian là Unix UTC, căn theo 300 giây, khoảng `[start,end)`. Mỗi run ghi
@@ -127,7 +135,8 @@ khoảng thời gian hệ thống không thu thập. Output Parquet phân vùng 
 ### Phân tích bổ sung
 
 `src/airtraffic/jobs/batch.py --milestone` chạy trên một khoảng Silver/Gold cố
-định, cùng tham số `--root`, `--output`, `--start`, `--end` như Spark Batch.
+định, cùng tham số `--root`, `--output`, `--start`, `--end` như Spark Batch. DAG
+`airtraffic_daily` chạy phần này cho từng ngày.
 
 | Output | Nội dung |
 | --- | --- |
@@ -202,21 +211,47 @@ snapshot có cho cùng số máy bay trên từng ô và cửa sổ hay không.
 ## Điều phối với Airflow
 
 Airflow 3 chạy trong namespace `airflow` với LocalExecutor (xem
-[triển khai](../deploy/k8s/README.md#airflow-và-dbt)). CronJob vẫn lập lịch cho Spark.
-Lớp lịch sử đọc thẳng snapshot nên không phụ thuộc phân tích recent, vì vậy không
-cần một DAG điều khiển chúng.
+[triển khai](../deploy/k8s/README.md#airflow-và-dbt)). DAG
+`airtraffic_batch` chạy mỗi 15 phút và điều phối toàn bộ tầng batch:
 
-`airtraffic_dbt_marts` theo mẫu write, audit, publish:
+```mermaid
+flowchart LR
+    recent["spark_recent"] --> history["spark_history"] --> resolve["resolve_runs"]
+    resolve --> build["dbt_build"] --> publish["publish"]
+```
 
-1. `resolve_runs` chọn run hoàn tất mới nhất của mỗi loại. Task thất bại khi run cũ
+1. `spark_recent` và `spark_history` tạo Job Kubernetes từ khuôn của hai CronJob
+   `airtraffic-recent-analytics` và `airtraffic-history`, chờ Job xong rồi chép log driver
+   vào log task. Lịch riêng của hai CronJob được tắt. Hai job chạy nối tiếp để không cùng
+   chiếm RAM của node compute. Lớp lịch sử đọc thẳng snapshot nên vẫn chạy khi
+   `spark_recent` lỗi, nhưng dbt chỉ chạy khi cả hai thành công.
+2. `resolve_runs` chọn run hoàn tất mới nhất của mỗi loại. Task thất bại khi run cũ
    hơn 2 giờ, bỏ qua khi marts đã dựng từ đúng các run này.
-2. `dbt_build` chạy seed, model và 41 test, ghi vào `runs/<stamp>/` kèm `run_results.json`.
-3. `publish` chép sang `latest/` và ghi `latest/_RUN.json` khi build đạt. Lần build lỗi
+3. `dbt_build` chạy seed, model và 41 test, ghi vào `runs/<stamp>/` kèm `run_results.json`.
+4. `publish` chép sang `latest/` và ghi `latest/_RUN.json` khi build đạt. Lần build lỗi
    để lại `runs/<stamp>/` làm bằng chứng, `latest/` giữ bản trước. Giữ 24 lần build gần nhất.
 
-`airtraffic_pipeline_health` có ba task độc lập là `cronjobs`, `freshness` và `marts`,
+Task lỗi được thử lại một lần. Nếu Airflow khởi động lại giữa chừng, lần thử lại nhận
+tiếp Job Spark đang chạy thay vì tạo thêm Job. Mỗi lúc chỉ có một lượt DAG, và các lượt
+bị lỡ không chạy bù vì mỗi run luôn tính lại 24 giờ gần nhất.
+
+`airtraffic_daily` phân tích một ngày trọn vẹn theo giờ Việt Nam, mặc định là hôm trước:
+
+1. `pick_day` đổi ngày thành khoảng Unix `[start,end)`. Ngày chưa kết thúc bị từ chối.
+2. `spark_milestone` chạy [phân tích bổ sung](#phân-tích-bổ-sung) với cấu hình Spark của
+   `airtraffic-recent-analytics`, ghi vào `milestone/daily/<ngày>/<job>/`.
+3. `verify` đối chiếu khoảng thời gian, kiểm tra đồ thị và dự báo đã được đánh giá. Mô hình
+   kém baseline vẫn đạt, vì đó là kết quả phân tích chứ không phải lỗi pipeline.
+4. `publish` ghi `airtraffic-marts/daily/<ngày>.json`. `daily/latest.json` chỉ đổi khi ngày đó
+   không cũ hơn bản đang có.
+
+Mỗi lượt gắn với một ngày và ghi vào thư mục riêng, nên chạy lại hoặc chạy bù ngày cũ không
+ảnh hưởng ngày khác. Pool `spark_batch` có một chỗ, nên hai DAG không chạy Spark cùng lúc.
+
+`airtraffic_pipeline_health` có bốn task độc lập là `cronjobs`, `freshness`, `marts` và `daily`,
 nên lưới DAG cho thấy phần nào trễ. Task `cronjobs` đọc `lastSuccessfulTime` của
-bốn CronJob qua Kubernetes API bằng Role chỉ đọc. Ngưỡng là khoảng ba chu kỳ lịch.
+bốn CronJob qua Kubernetes API. Job do Airflow tạo vẫn thuộc CronJob gốc nên cũng cập
+nhật mốc này. Ngưỡng là khoảng ba chu kỳ lịch.
 
 ## Vị trí code
 

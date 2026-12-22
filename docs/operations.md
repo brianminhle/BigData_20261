@@ -67,15 +67,35 @@ kubectl -n airflow port-forward service/airflow-api-server 18090:8080   # UI, t�
 kubectl -n airflow logs deployment/airflow -c scheduler --tail=50
 ```
 
-Khi `airtraffic_dbt_marts` thất bại, `latest/` của `airtraffic-marts` vẫn là bản trước.
+DAG `airtraffic_batch` chạy hai job Spark rồi đến dbt. Khi DAG thất bại, `latest/` của `airtraffic-marts` vẫn là bản trước.
 Mở `runs/<stamp>/run_results.json` để xem model hoặc test lỗi. Nếu `resolve_runs` báo
-run quá cũ, kiểm tra `airtraffic-recent-analytics` và `airtraffic-history` trước.
-dbt chỉ đọc kết quả của hai job này. Task đỏ trong `airtraffic_pipeline_health` cho
+run quá cũ, xem log của `spark_recent` và `spark_history` trước. Job Spark tương ứng có
+nhãn `airtraffic.io/started-by=airflow` trong namespace `airtraffic`. Task đỏ trong `airtraffic_pipeline_health` cho
 biết phần nào trễ: CronJob, độ mới của API hay marts.
 
 Nếu pod Airflow khởi động lại khi task đang chạy, scheduler đánh dấu task lỗi và
 lần chạy theo lịch kế tiếp làm lại từ đầu. Mart ghi vào thư mục mới theo `stamp`,
-nên không có file dở dang trong `latest/`.
+nên không có file dở dang trong `latest/`. Nếu Job Spark vẫn đang chạy, lần thử lại nhận
+tiếp Job đó.
+
+Khi Airflow ngừng lâu, chạy Spark bằng lịch CronJob như trước (dashboard vẫn cập nhật,
+marts dừng ở bản cuối). Tắt lịch lại trước khi bật DAG:
+
+```bash
+kubectl -n airflow exec deployment/airflow -c scheduler -- airflow dags pause airtraffic_batch
+for job in airtraffic-recent-analytics airtraffic-history; do
+  kubectl -n airtraffic patch cronjob "$job" --type=merge -p '{"spec":{"suspend":false}}'
+done
+```
+
+Chạy phân tích cho một ngày, hoặc chạy bù nhiều ngày (lượt của ngày D phân tích ngày D-1):
+
+```bash
+kubectl -n airflow exec deployment/airflow -c scheduler -- airflow dags trigger airtraffic_daily --conf '{"day": "2026-12-21"}'
+kubectl -n airflow exec deployment/airflow -c scheduler -- airflow backfill create --dag-id airtraffic_daily --from-date 2026-12-21 --to-date 2026-12-22
+```
+
+Job của DAG này có nhãn `airtraffic.io/day` và tự bị xóa sau 3 ngày. Kết quả trên MinIO được giữ lại.
 
 ### Dọn run cũ
 

@@ -68,7 +68,7 @@ spec:
         image: airtraffic-airflow:local
         imagePullPolicy: IfNotPresent
         # Simple auth manager mở file mật khẩu ở chế độ a+, nên chép từ Secret sang emptyDir ghi được.
-        command: [bash, -c, 'install -m 600 /opt/airflow/auth-secret/passwords.json /opt/airflow/auth/passwords.json && until airflow db check; do sleep 5; done; airflow db migrate']
+        command: [bash, -c, 'install -m 600 /opt/airflow/auth-secret/passwords.json /opt/airflow/auth/passwords.json && until airflow db check; do sleep 5; done; airflow db migrate && airflow pools set spark_batch 1 "Mỗi lúc một ứng dụng Spark batch"']
         envFrom: &env
         - configMapRef:
             name: airflow-config

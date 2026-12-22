@@ -1,3 +1,5 @@
+# Khuôn của hai job Spark batch. DAG airtraffic_batch tạo Job từ đây, nên suspend giữ true.
+# Lịch bên dưới chỉ dùng khi chạy không có Airflow.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

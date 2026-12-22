@@ -1,4 +1,5 @@
-# Airflow chỉ được xem CronJob, Job và Pod của pipeline; không có quyền tạo, sửa hay xóa.
+# Airflow đọc CronJob, tạo Job Spark từ khuôn đó và đọc log. Không có quyền sửa hay xóa.
+# Quyền tạo Job cho phép chạy Pod bất kỳ trong airtraffic, nên chỉ quản trị viên được sửa DAG.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -8,25 +9,31 @@ metadata:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: airflow-pipeline-reader
+  name: airflow-pipeline-runner
   namespace: airtraffic
 rules:
 - apiGroups: [batch]
   resources: [cronjobs, jobs]
   verbs: [get, list, watch]
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [create]
 - apiGroups: ['']
   resources: [pods]
   verbs: [get, list]
+- apiGroups: ['']
+  resources: [pods/log]
+  verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: airflow-pipeline-reader
+  name: airflow-pipeline-runner
   namespace: airtraffic
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: airflow-pipeline-reader
+  name: airflow-pipeline-runner
 subjects:
 - kind: ServiceAccount
   name: airflow

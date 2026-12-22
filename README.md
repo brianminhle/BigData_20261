@@ -13,8 +13,8 @@ kubectl --kubeconfig deploy/k8s/kubeconfig.yaml -n airtraffic get pods,cronjobs
 ```
 
 Khi triển khai lại trên lab đã có namespace và Secret, lệnh dưới đây sẽ
-tạm dừng cả bốn CronJob. Bật lại lịch theo hướng dẫn triển khai sau khi
-kiểm tra các Job khởi tạo.
+tạm dừng cả bốn CronJob. Bật lại lịch thu thập và kiểm tra độ mới theo hướng dẫn
+triển khai sau khi kiểm tra các Job khởi tạo. Hai job Spark batch do Airflow chạy.
 
 ```bash
 kubectl --kubeconfig deploy/k8s/kubeconfig.yaml apply -k deploy/k8s/
@@ -27,7 +27,7 @@ mở dashboard.
 
 - [Pipeline OpenSky](docs/pipeline.md) gồm sơ đồ, xử lý dữ liệu và API.
 - [Tầng marts với dbt](dbt/README.md) dựng bảng tổng hợp và kiểm thử chất lượng từ kết quả Spark trên MinIO, chỉ đọc dữ liệu gốc.
-- [Airflow](deploy/k8s/README.md#airflow-và-dbt) chạy dbt theo lịch và theo dõi CronJob, độ mới dữ liệu, triển khai riêng.
+- [Airflow](deploy/k8s/README.md#airflow-và-dbt) điều phối tầng batch: chạy Spark, dbt build và test, công bố marts, phân tích đồ thị và dự báo theo ngày, đồng thời theo dõi độ mới dữ liệu.
 - [Vận hành và nghiệm thu](docs/operations.md) gồm cách truy cập, phục hồi và kết quả chạy thật.
 
 ## Kiểm thử
