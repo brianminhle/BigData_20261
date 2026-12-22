@@ -137,6 +137,20 @@ Mở `http://localhost:4466/`, dán token và chọn namespace `airtraffic` đ�
 CronJob, Job, log và sự kiện. CronJob `airtraffic-freshness` bổ sung kiểm tra độ
 mới của dữ liệu: Job thất bại khi snapshot mới nhất cũ hơn 15 phút.
 
+## Xem Kafka bằng Kafka UI
+
+`deploy/k8s/kafka-ui/` triển khai riêng, không nằm trong danh sách chính. Giao diện
+không cần đăng nhập và ở chế độ chỉ đọc. Pod chạy trên worker compute với độ ưu tiên
+thấp hơn pipeline, nên bị dừng trước khi node thiếu tài nguyên.
+
+```bash
+kubectl apply -k deploy/k8s/kafka-ui/
+kubectl -n kafka-ui port-forward service/kafka-ui 18082:8080
+```
+
+Mở `http://localhost:18082/` để xem broker, topic, partition và message. Gỡ bỏ bằng
+`kubectl delete -k deploy/k8s/kafka-ui/`.
+
 ## Prometheus và Grafana
 
 `deploy/k8s/monitoring/` triển khai riêng, không nằm trong danh sách chính:

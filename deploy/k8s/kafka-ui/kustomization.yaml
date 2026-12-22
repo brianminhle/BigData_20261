@@ -1,0 +1,6 @@
+# Read-only Kafka UI, deployed separately from the pipeline:
+#   kubectl apply -k deploy/k8s/kafka-ui/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - app.yaml

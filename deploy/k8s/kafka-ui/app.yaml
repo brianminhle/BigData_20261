@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kafka-ui
+---
+# Below the pipeline's default priority (0): the UI is evicted first when the node is full.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: kafka-ui-low
+value: -10
+preemptionPolicy: Never
+description: Optional UI that must give way to pipeline pods.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-ui
+  namespace: kafka-ui
+spec:
+  type: ClusterIP
+  selector: {app: kafka-ui}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-ui
+  namespace: kafka-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: kafka-ui}
+  template:
+    metadata:
+      labels: {app: kafka-ui}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: kafka-ui-low
+      nodeSelector: {airtraffic.io/pool: compute}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: kafka-ui
+          image: ghcr.io/kafbat/kafka-ui:v1.5.1@sha256:c0585fdfed6a9b8adedc3b0965113d4a84f292d61e58a2c7dcc603394defb7d1
+          env:
+            - {name: KAFKA_CLUSTERS_0_NAME, value: airtraffic}
+            - name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS
+              value: kafka-0.kafka-headless.airtraffic.svc.cluster.local:9092,kafka-1.kafka-headless.airtraffic.svc.cluster.local:9092,kafka-2.kafka-headless.airtraffic.svc.cluster.local:9092
+            - {name: KAFKA_CLUSTERS_0_READONLY, value: "true"}
+            - {name: DYNAMIC_CONFIG_ENABLED, value: "false"}
+            - {name: JAVA_OPTS, value: "-Xms128m -Xmx256m"}
+          ports:
+            - {name: http, containerPort: 8080}
+          startupProbe:
+            httpGet: {path: /actuator/health, port: http}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {cpu: "1", memory: 640Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
