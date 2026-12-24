@@ -54,8 +54,8 @@ data:
     spark.executor.instances 2
     spark.executor.cores 1
     spark.executor.memory 1536m
-    spark.executor.memoryOverhead 384m
-    spark.kubernetes.executor.request.cores 500m
+    spark.executor.memoryOverhead 640m
+    spark.kubernetes.executor.request.cores 400m
     spark.kubernetes.executor.limit.cores 1
     spark.driver.memory 768m
     spark.driver.bindAddress 0.0.0.0

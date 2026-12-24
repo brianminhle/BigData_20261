@@ -7,6 +7,16 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Root disk of {{ $labels.instance }} is {{ $value | printf \"%.0f\" }}% full"
+      # Early warning: at the growth of the last 12 h, less than 15% is free within 3 days.
+      # Below 15% free the kubelet starts to delete unused images, such as the batch image.
+      - alert: NodeDiskFullIn3Days
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{mountpoint="/"}[12h], 3 * 86400)
+          < 0.15 * node_filesystem_size_bytes{mountpoint="/"}
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "Root disk of {{ $labels.instance }} will pass 85% within 3 days"
       - alert: NodeMemoryAbove90
         expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
         for: 5m
@@ -42,6 +52,14 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "CronJob {{ $labels.cronjob }} has not succeeded for {{ $value | humanizeDuration }}"
+      # Reported at once; CronJobStale only follows after 2.5 h without a success.
+      - alert: BatchJobFailed
+        expr: |
+          kube_job_status_failed{namespace="airtraffic", job_name=~"airtraffic-(history|recent-analytics|daily)-.*"} > 0
+          and on (job_name) (time() - kube_job_status_start_time{namespace="airtraffic"}) < 3600
+        labels: {severity: warning}
+        annotations:
+          summary: "Spark batch Job {{ $labels.job_name }} failed"
       # The freshness Job fails when the newest snapshot on the dashboard is older than 15 min.
       - alert: DashboardDataStale
         expr: |
