@@ -47,7 +47,7 @@ ngắn (thu thập, kiểm tra độ mới), nên dữ liệu vẫn vào hệ th
 | --- | --- | --- |
 | Thu thập OpenSky | `collect-opensky-states` | CronJob mỗi 2 phút |
 | Spark Structured Streaming | `airtraffic-stream` | 1 pod, 2 luồng xử lý Spark |
-| Spark Batch | `airtraffic-recent-analytics` | Airflow mỗi giờ, 1 pod driver điều phối và 2 pod executor chạy tác vụ trên hai worker |
+| Spark Batch | `airtraffic-recent-analytics` | Airflow mỗi giờ, 1 pod driver điều phối và 2 pod executor chạy tác vụ trên `compute-01` |
 | Lớp lịch sử | `airtraffic-history` | Airflow, ngay sau Spark Batch, Spark `local[2]` |
 | Công bố kết quả | `airtraffic-publisher` | 1 pod, 2 luồng xử lý Spark |
 | API và dashboard | `airtraffic-api` | 1 pod phục vụ API và giao diện web |
@@ -59,7 +59,8 @@ ngắn (thu thập, kiểm tra độ mới), nên dữ liệu vẫn vào hệ th
 `local[2]` là giá trị của tham số `--master`. Spark chạy tác vụ trên hai luồng
 trong pod của ứng dụng. Spark Structured Streaming và Công bố kết quả mỗi bên
 có một pod riêng. Với Spark Batch, driver giao tác vụ cho hai pod executor,
-mỗi worker chạy một executor.
+mỗi pod một luồng và 1,5 GB heap. Cả hai nằm trên `worker-compute-01` (12 GB RAM) từ 24/12/2026, vì
+hai worker dữ liệu chỉ có 4 GB và đang chạy Kafka, MinIO, MongoDB.
 
 ## Thu thập và phục hồi
 

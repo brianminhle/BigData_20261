@@ -16,12 +16,7 @@ data:
               - matchExpressions:
                   - key: airtraffic.io/pool
                     operator: In
-                    values: [data, compute]
-        podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels: {app: airtraffic-batch-executor}
-              topologyKey: kubernetes.io/hostname
+                    values: [compute]
       securityContext:
         runAsNonRoot: true
         runAsUser: 185
@@ -58,7 +53,7 @@ data:
     spark.kubernetes.authenticate.executor.serviceAccountName spark-batch-executor
     spark.executor.instances 2
     spark.executor.cores 1
-    spark.executor.memory 768m
+    spark.executor.memory 1536m
     spark.executor.memoryOverhead 384m
     spark.kubernetes.executor.request.cores 500m
     spark.kubernetes.executor.limit.cores 1
