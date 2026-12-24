@@ -5,9 +5,10 @@ import os
 from pathlib import Path
 import tempfile
 
+import pyarrow as pa
 from pyspark.sql import SparkSession
 from airtraffic.ingestion.opensky import BoundingBox
-from airtraffic.jobs.history import run_history
+from airtraffic.jobs.history import decode_files, run_history
 from airtraffic.serving.dashboard import merge_density, read_history
 from airtraffic.storage.spark import prune_runs
 from airtraffic.storage.minio import encode
@@ -18,8 +19,8 @@ OUTSIDE = ["def456", "DEF456", "Laos", 100, 110, 97.0, 20.1,
            11000.0, False, 180.0, 90.0, 0.0, None, None, None, False, 0]
 
 
-def write_snapshot(directory, snapshot_time):
-    source = {"bounding_box": asdict(BoundingBox(8, 24, 98, 118)), "response": {"time": snapshot_time, "states": [INSIDE, OUTSIDE]}}
+def write_snapshot(directory, snapshot_time, states=(INSIDE, OUTSIDE)):
+    source = {"bounding_box": asdict(BoundingBox(8, 24, 98, 118)), "response": {"time": snapshot_time, "states": list(states)}}
     digest = hashlib.sha256(encode(source)).hexdigest()
     document = {"schema_version": 1, "source_sha256": digest, "collected_at": snapshot_time + 1.0, **source}
     (directory / f"{digest}.json").write_bytes(encode(document))
@@ -43,6 +44,17 @@ try:
             raise AssertionError('reusing a history run directory must fail')
         except ValueError:
             pass
+
+        # Each snapshot leaves Python as its own batch; an empty one keeps a row for coverage.
+        empty = Path(workspace) / 'snapshots-empty' / 'snapshots'
+        empty.mkdir(parents=True)
+        write_snapshot(empty, 1000, states=())
+        files = [*archive.iterdir(), *empty.iterdir()]
+        decoded = list(decode_files(iter([pa.RecordBatch.from_pydict(
+            {'path': [path.as_posix() for path in files], 'content': [path.read_bytes() for path in files]})])))
+        assert [batch.num_rows for batch in decoded] == [2] * 6 + [1], decoded
+        assert decoded[-1].column('snapshot_time').to_pylist() == [1000]
+        assert decoded[-1].column('observation_id').to_pylist() == [None]
 
         history = read_history(spark, output)
         coverage = [row.asDict() for row in history.coverage.collect()]

@@ -125,7 +125,7 @@ spec:
             - --master
             - local[2]
             - --driver-memory
-            - 1536m
+            - 1280m
             - --conf
             - spark.jars.ivy=/tmp/ivy
             - /app/src/airtraffic/jobs/history.py
@@ -152,7 +152,7 @@ spec:
                 name: airtraffic-states
             - configMapRef:
                 name: airtraffic-serving
-            image: airtraffic-state-stream:world-v1
+            image: airtraffic-state-stream:world-v2
             imagePullPolicy: IfNotPresent
             name: history
             resources:

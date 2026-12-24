@@ -49,7 +49,7 @@ class HistoryDecodeTests(unittest.TestCase):
         path, content = archived({"time": 120, "states": [INSIDE, OUTSIDE]})
         scope, snapshot_time, rows = decode_snapshot(path, content)
         self.assertEqual((scope, snapshot_time), (scope_id_for(BoundingBox(8, 24, 98, 118)), 120))
-        inside = {row["icao24"]: row["inside_scope"] for row in map(json.loads, rows)}
+        inside = {row["icao24"]: row["inside_scope"] for row in rows}
         self.assertEqual(inside, {"abc123": True, "def456": False})
 
     def test_decode_rejects_tampered_snapshot(self):

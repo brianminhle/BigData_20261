@@ -78,10 +78,8 @@ BRONZE_SCHEMA = '''topic string, partition int, offset long, timestamp timestamp
  payload string, parsed struct<observation:string,error:string>'''
 
 
-SNAPSHOT_SCHEMA = 'scope_id string, snapshot_time long, observations array<string>'
-
-
 def decode_snapshot(path, content):
+    """Verify one archived file and return its scope, time and normalized observations."""
     key = 'snapshots/' + path.rsplit('/snapshots/', 1)[-1]
     document = verify_snapshot(json.loads(content), key)
     response = validate_snapshot(document['response'])
@@ -94,7 +92,7 @@ def decode_snapshot(path, content):
         latitude, longitude = observation['latitude'], observation['longitude']
         inside = (observation['has_position'] and box.lamin <= latitude <= box.lamax
                   and box.lomin <= longitude <= box.lomax)
-        rows.append(json.dumps(dict(observation, scope_id=scope, inside_scope=inside), allow_nan=False))
+        rows.append(dict(observation, scope_id=scope, inside_scope=inside))
     return scope, response['time'], rows
 
 
