@@ -20,6 +20,10 @@ spec:
       - args:
         - --master
         - local[2]
+        - --driver-memory
+        - 1536m
+        - --conf
+        - spark.sql.parquet.compression.codec=zstd
         - --conf
         - spark.jars.ivy=/tmp/ivy
         - --conf
@@ -48,7 +52,7 @@ spec:
             name: airtraffic-states
         - configMapRef:
             name: airtraffic-serving
-        image: airtraffic-state-stream:local
+        image: airtraffic-state-stream:world-v1
         name: stream
         resources:
           limits:

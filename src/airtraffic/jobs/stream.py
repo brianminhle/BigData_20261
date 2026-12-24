@@ -17,7 +17,7 @@ def main():
     parser.add_argument('--output', required=True, help='Dedicated output root; never share across topics or configurations')
     parser.add_argument('--bronze-source', help='Committed Bronze path for --stage rebuild')
     parser.add_argument('--bootstrap-servers', default=os.getenv('AIRTRAFFIC_KAFKA_BOOTSTRAP_SERVERS', 'localhost:19093'))
-    parser.add_argument('--topic', default=os.getenv('AIRTRAFFIC_STATES_TOPIC', 'airtraffic.states.opensky.v1'))
+    parser.add_argument('--topic', default=os.getenv('AIRTRAFFIC_STATES_TOPIC', 'airtraffic.states.opensky.v2'))
     parser.add_argument('--bbox', nargs=4, type=float, default=list(astuple(BoundingBox())))
     parser.add_argument('--watermark', choices=['5 minutes', '10 minutes', '30 minutes'], default='10 minutes')
     parser.add_argument('--available-now', action='store_true')

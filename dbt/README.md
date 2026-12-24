@@ -9,7 +9,7 @@ dbt chỉ **đọc** dữ liệu gốc. Tài khoản MinIO `airtraffic-dbt` có 
 | Bucket hoặc đường dẫn | Quyền |
 | --- | --- |
 | `airtraffic-states/analytics/*`, `history/*`, `milestone/*` | Liệt kê và đọc |
-| `airtraffic-states/stream-v2/*`, `snapshots/*` và phần còn lại | Không đọc, không ghi |
+| `airtraffic-states/stream-v3/*`, `snapshots/*` và phần còn lại | Không đọc, không ghi |
 | `airtraffic-marts/*` | Toàn quyền (đầu ra của dbt) |
 
 ## Nguồn, staging và marts

@@ -30,7 +30,7 @@ class OpenSkyStateTests(unittest.TestCase):
     def test_120_second_default_fits_standard_quota(self):
         args = parse_args([])
         self.assertEqual(args.interval_seconds, 120)
-        self.assertEqual(self.box.credit_cost * 86400 / args.interval_seconds, 2160)
+        self.assertEqual(self.box.credit_cost * 86400 / args.interval_seconds, 2880)
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             parse_args(["--interval-seconds", "10"])
 

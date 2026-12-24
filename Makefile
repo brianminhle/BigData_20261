@@ -1,13 +1,13 @@
 .PHONY: collector-build collector-test runtime-build test test-unit test-lab dashboard-serve dashboard-static
 
-IMAGE := airtraffic-state-stream:local
-COLLECTOR_IMAGE := airtraffic-states:outbox-v2
+IMAGE := airtraffic-state-stream:world-v1
+COLLECTOR_IMAGE := airtraffic-states:world-v1
 TEST_RUN := docker run --rm -v "$(CURDIR)/tests:/app/tests:ro" -w /tmp
 
 runtime-build: collector-build
 	docker tag $(COLLECTOR_IMAGE) airtraffic-states:local
 	docker build -f deploy/images/state-stream/Dockerfile -t $(IMAGE) .
-	docker build -f deploy/images/serving/Dockerfile -t airtraffic-serving:local .
+	docker build -f deploy/images/serving/Dockerfile -t airtraffic-serving:world-v1 .
 
 collector-build:
 	docker build -f deploy/images/states/Dockerfile -t $(COLLECTOR_IMAGE) .
@@ -38,7 +38,7 @@ dashboard-static:
 # Airflow và dbt cho tầng marts, triển khai riêng (xem deploy/k8s/README.md#airflow-và-dbt).
 .PHONY: airflow-build airflow-test dbt-build-local
 
-AIRFLOW_IMAGE := airtraffic-airflow:local
+AIRFLOW_IMAGE := airtraffic-airflow:world-v1
 
 airflow-build:
 	DOCKER_BUILDKIT=1 docker build -f deploy/images/airflow/Dockerfile -t $(AIRFLOW_IMAGE) .

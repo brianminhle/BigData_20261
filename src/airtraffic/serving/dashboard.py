@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pyspark.sql import DataFrame, functions as F
 
 from airtraffic.analytics.density import COVERAGE_SCHEMA, GOLD_SCHEMA, WINDOW_SCHEMA, regional_windows
-from airtraffic.config import DENSITY_ROW_LIMIT, MOVEMENT_ROW_LIMIT, WINDOW_SECONDS
+from airtraffic.config import DENSITY_ROW_LIMIT, MAP_HOURS, MOVEMENT_ROW_LIMIT, WINDOW_SECONDS
 from airtraffic.processing.states import SILVER_SCHEMA
 from airtraffic.storage.spark import latest_snapshot, read_since
 
@@ -35,6 +35,18 @@ def merge_density(stream, batch, coverage):
     return tail.unionByName(batch.withColumn('density_source', F.lit('batch')))
 
 
+def uncovered(frame, coverage, timestamp):
+    """Keep rows outside the closed batch intervals, so the stream part is not recounted for the whole day.
+
+    `merge_density` drops the covered windows anyway; this filter lets Parquet skip them.
+    """
+    for row in coverage.collect():
+        inside = ((F.col('scope_id') == row['scope_id']) & (F.col(timestamp) >= row['start'])
+                  & (F.col(timestamp) < row['end']))
+        frame = frame.where(~inside)
+    return frame
+
+
 def view_start(latest, hours):
     return (latest - hours * 3600) // WINDOW_SECONDS * WINDOW_SECONDS
 
@@ -56,7 +68,7 @@ def newest_rows(frame, limit=MOVEMENT_ROW_LIMIT):
     return sorted(rows, key=lambda row: (row["scope_id"], row["icao24"], row["time_position"]))
 
 
-def build_view(silver, gold, hours=24, *, history=None, latest=None):
+def build_view(silver, gold, hours=24, *, history=None, latest=None, map_hours=MAP_HOURS):
     if latest is None:
         latest = silver.agg(F.max('snapshot_time')).first()[0]
     if history is not None:
@@ -67,12 +79,15 @@ def build_view(silver, gold, hours=24, *, history=None, latest=None):
         return dict(generated_at=int(time.time()), latest_snapshot=None, hours=hours, windows=[], cells=[])
     cutoff = view_start(latest, hours)
     observations = silver.where(F.col('snapshot_time') >= cutoff)
+    map_cutoff = view_start(latest, min(hours, map_hours))
+    cells = gold.where(F.col('window_start') >= map_cutoff)
+    if history is not None:
+        observations = uncovered(observations, history.coverage, 'snapshot_time')
     windows = regional_windows(observations)
-    cells = gold.where(F.col('window_start') >= cutoff)
     if history is not None:
         windows = merge_density(windows, history.windows.where(F.col('window_start') >= cutoff), history.coverage)
-        cells = merge_density(cells, history.cells.where(F.col('window_start') >= cutoff), history.coverage)
-    return dict(generated_at=int(time.time()), latest_snapshot=latest, hours=hours,
+        cells = merge_density(cells, history.cells.where(F.col('window_start') >= map_cutoff), history.coverage)
+    return dict(generated_at=int(time.time()), latest_snapshot=latest, hours=hours, map_hours=min(hours, map_hours),
                 windows=bounded_rows(windows.orderBy('scope_id', 'window_start')),
                 cells=bounded_rows(cells.orderBy('scope_id', 'window_start', 'cell_lat_min', 'cell_lon_min')))
 

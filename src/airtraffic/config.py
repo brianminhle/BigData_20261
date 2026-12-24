@@ -3,13 +3,15 @@
 import math
 from dataclasses import dataclass
 
-STREAM_ROOT = "s3a://airtraffic-states/stream-v2"
+STREAM_ROOT = "s3a://airtraffic-states/stream-v3"
 ANALYTICS_ROOT = "s3a://airtraffic-states/analytics"
 WINDOW_SECONDS = 300
-# 24 h of the default 16 x 20 degree box is at most 320 cells x 288 windows = 92,160 rows.
-DENSITY_ROW_LIMIT = 100_000
+# The world has about 2,300 occupied cells per window (measured 24/12/2026), so the map serves
+# the newest hours only: 2 h x 12 windows x 2,300 cells = 55,200 rows. Regional windows keep 24 h.
+MAP_HOURS = 2
+DENSITY_ROW_LIMIT = 120_000
 # Movement is served newest first up to this many rows; the full run stays in the lake.
-MOVEMENT_ROW_LIMIT = 20_000
+MOVEMENT_ROW_LIMIT = 60_000
 
 
 @dataclass(frozen=True)
@@ -39,4 +41,5 @@ def recent_run(options, latest, output):
     return AnalyticsRun(
         root=options.root, output=output, start=max(0, end - options.hours * 3600),
         end=end, insecure=options.insecure,
+        shuffle_partitions=getattr(options, "shuffle_partitions", AnalyticsRun.shuffle_partitions),
     )

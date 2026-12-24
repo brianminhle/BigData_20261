@@ -22,7 +22,7 @@ class StateQualityTests(unittest.TestCase):
         self.store = SnapshotStore(MemoryObjects(), 'fixture')
 
     def normalize(self):
-        event, = state_events({'time': 120, 'states': [self.row]}, BoundingBox(), 125)
+        event, = state_events({'time': 120, 'states': [self.row]}, BoundingBox(8, 24, 98, 118), 125)
         event['source_object'] = {'key': 'fixture'}
         return normalize_observation(event)
 
@@ -50,8 +50,8 @@ class StateQualityTests(unittest.TestCase):
 
     def test_batch_counts_distinct_aircraft_not_rows_and_records_empty_gap(self):
         for timestamp in (120, 240):
-            self.store.save({'time': timestamp, 'states': [self.row, self.row]}, BoundingBox(), timestamp + 1)
-        self.store.save({'time': 600, 'states': None}, BoundingBox(), 601)
+            self.store.save({'time': timestamp, 'states': [self.row, self.row]}, BoundingBox(8, 24, 98, 118), timestamp + 1)
+        self.store.save({'time': 600, 'states': None}, BoundingBox(8, 24, 98, 118), 601)
         with TemporaryDirectory() as directory:
             output = Path(directory) / 'batch'
             report = process_snapshots(self.store, output)
@@ -69,7 +69,7 @@ class StateQualityTests(unittest.TestCase):
                 process_snapshots(self.store, output)
 
     def test_corruption_does_not_publish_success(self):
-        key = self.store.save({'time': 120, 'states': [self.row]}, BoundingBox(), 121)
+        key = self.store.save({'time': 120, 'states': [self.row]}, BoundingBox(8, 24, 98, 118), 121)
         self.store.client.objects[key] = b'{}'
         with TemporaryDirectory() as directory:
             output = Path(directory) / 'batch'

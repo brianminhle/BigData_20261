@@ -37,7 +37,7 @@ groups:
       - alert: CronJobStale
         expr: |
           (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob="collect-opensky-states"}) > 600
-          or (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob=~"airtraffic-history|airtraffic-recent-analytics"}) > 2700
+          or (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob=~"airtraffic-history|airtraffic-recent-analytics"}) > 9000
           or (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob="airtraffic-freshness"}) > 900
         labels: {severity: critical}
         annotations:

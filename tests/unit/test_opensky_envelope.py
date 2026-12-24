@@ -9,7 +9,7 @@ from airtraffic.processing.states import parse_envelope
 
 class EnvelopeTests(unittest.TestCase):
     def setUp(self):
-        self.box = BoundingBox()
+        self.box = BoundingBox(8, 24, 98, 118)
         row = ['abc123', ' ABC ', 'Vietnam', 100, 110, 105, 20, 10000,
                False, 100, 90, 0, None, None, None, False, 0]
         self.event, = state_events({'time': 120, 'states': [row]}, self.box, 125)

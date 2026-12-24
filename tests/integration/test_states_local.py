@@ -15,7 +15,7 @@ def main():
     topic = os.environ['AIRTRAFFIC_STATES_TOPIC']
     expected = {}
     snapshot_count = 0
-    for item in store.client.list_objects(store.bucket, prefix='snapshots/opensky/', recursive=True):
+    for item in store.client.list_objects(store.bucket, prefix=store.prefix, recursive=True):
         document = store.load_verified(item.object_name)
         snapshot_count += 1
         receipt = store.read(store.receipt_key(item.object_name, topic))

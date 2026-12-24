@@ -47,7 +47,10 @@ dt {color:#bdcde0;font-weight:500}
 .canvas {position:relative;background:radial-gradient(ellipse at 55% 45%,#103451,#0a2137);flex:1;min-height:405px}
 #map {position:absolute;width:100%;height:100%;touch-action:none;cursor:grab}
 #map:active {cursor:grabbing}
-.land {fill:#263e52;stroke:#537189;stroke-width:2}
+.land {fill:#263e52;stroke:#537189;stroke-width:.7;vector-effect:non-scaling-stroke}
+.border {fill:none;stroke:#45627a;stroke-width:.6;vector-effect:non-scaling-stroke}
+.bubble rect {opacity:.85}
+.bubble.active rect {stroke:white;stroke-width:1.5;vector-effect:non-scaling-stroke;opacity:1}
 #bounds rect {stroke:#67c9e999;stroke-dasharray:6 6;vector-effect:non-scaling-stroke;fill:#48cfe008}
 #bounds .selected {stroke:white;stroke-dasharray:none;fill:#ffffff18}
 #labels {fill:#d1deea;pointer-events:none}

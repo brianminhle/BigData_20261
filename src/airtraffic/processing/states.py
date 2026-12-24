@@ -82,7 +82,7 @@ SNAPSHOT_SCHEMA = 'scope_id string, snapshot_time long, observations array<strin
 
 
 def decode_snapshot(path, content):
-    key = 'snapshots/opensky/' + path.rsplit('/', 1)[-1]
+    key = 'snapshots/' + path.rsplit('/snapshots/', 1)[-1]
     document = verify_snapshot(json.loads(content), key)
     response = validate_snapshot(document['response'])
     box = BoundingBox(**document['bounding_box'])

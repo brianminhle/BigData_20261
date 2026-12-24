@@ -17,6 +17,7 @@ def main():
     parser.add_argument('--analytics-prefix', default=ANALYTICS_ROOT)
     parser.add_argument('--history-prefix', help='Archive-derived Lambda batch runs')
     parser.add_argument('--hours', type=int, choices=range(1, 169), default=24)
+    parser.add_argument('--retain-seconds', type=int, default=600, help='Keep replaced generations this long')
     parser.add_argument('--interval-seconds', type=int, default=120)
     parser.add_argument('--once', action='store_true')
     parser.add_argument('--insecure', action='store_true')
@@ -36,7 +37,7 @@ def main():
             try:
                 view = serving_view(spark, args.root, args.analytics_prefix, args.hours, args.history_prefix)
                 generation = store.publish(view)
-                store.prune()
+                store.prune(args.retain_seconds)
                 logging.info('Published generation=%s windows=%d cells=%d movement=%d',
                              generation, len(view['windows']), len(view['cells']), len(view['movement']))
             except Exception as error:

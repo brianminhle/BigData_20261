@@ -22,7 +22,7 @@ spec:
                 name: airtraffic-states
             - secretRef:
                 name: airtraffic-states-credentials
-            image: airtraffic-states:outbox-v2
+            image: airtraffic-states:world-v1
             imagePullPolicy: IfNotPresent
             name: collector
             resources:

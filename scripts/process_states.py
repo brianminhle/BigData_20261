@@ -24,7 +24,7 @@ def process_snapshots(store, output_dir, expected_interval=120):
     windows = defaultdict(set)
     source_keys = []
     with (output_dir / 'observations.jsonl').open('w') as output:
-        for item in store.client.list_objects(store.bucket, prefix='snapshots/opensky/', recursive=True):
+        for item in store.client.list_objects(store.bucket, prefix=store.prefix, recursive=True):
             if not item.object_name.endswith('.json'):
                 continue
             document = store.load_verified(item.object_name)

@@ -25,13 +25,13 @@ API_URL = os.getenv('AIRTRAFFIC_API_URL', 'http://airtraffic-api.airtraffic.svc.
 # Lần thành công gần nhất không được cũ hơn khoảng ba chu kỳ lịch.
 MAX_SUCCESS_AGE = {
     'collect-opensky-states': timedelta(minutes=10),
-    'airtraffic-recent-analytics': timedelta(minutes=50),
-    'airtraffic-history': timedelta(minutes=50),
+    'airtraffic-recent-analytics': timedelta(minutes=150),
+    'airtraffic-history': timedelta(minutes=150),
     'airtraffic-freshness': timedelta(minutes=20),
 }
 # Airflow chạy hai job Spark từ khuôn CronJob, nên lịch của chúng được tắt có chủ đích.
 STARTED_BY_AIRFLOW = {'airtraffic-recent-analytics', 'airtraffic-history'}
-MAX_MARTS_AGE = timedelta(minutes=50)
+MAX_MARTS_AGE = timedelta(minutes=150)
 
 
 @dag(

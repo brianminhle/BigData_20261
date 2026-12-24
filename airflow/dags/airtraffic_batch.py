@@ -28,20 +28,20 @@ from spark_jobs import SPARK_POOL, run_spark_job
 
 DBT_PROJECT_DIR = os.getenv('DBT_PROJECT_DIR', '/opt/airflow/dbt')
 DBT_BIN = os.getenv('DBT_BIN', '/opt/dbt/bin/dbt')
-MAX_RUN_AGE_SECONDS = 2 * 3600
+MAX_RUN_AGE_SECONDS = 3 * 3600
 KEEP_MART_RUNS = 24
-# Dài hơn activeDeadlineSeconds (900 s) của Job, nên Kubernetes dừng Job kẹt trước.
-SPARK_TIMEOUT = timedelta(minutes=17)
+# Dài hơn activeDeadlineSeconds (2400 s) của Job, nên Kubernetes dừng Job kẹt trước.
+SPARK_TIMEOUT = timedelta(minutes=42)
 
 @dag(
     dag_id='airtraffic_batch',
     description='Tầng batch: Spark recent, Spark history, dbt build và test, công bố marts',
-    schedule='*/15 * * * *',
+    schedule='5 * * * *',
     start_date=datetime(2026, 12, 1, tzinfo=timezone.utc),
     catchup=False,
     max_active_runs=1,
     default_args={'retries': 1, 'retry_delay': timedelta(minutes=1)},
-    dagrun_timeout=timedelta(minutes=60),
+    dagrun_timeout=timedelta(minutes=90),
     tags=['airtraffic', 'spark', 'dbt'],
     doc_md=__doc__,
 )

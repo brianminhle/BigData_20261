@@ -28,23 +28,23 @@ trong `jobs/`. Image `states` giữ tên module cũ cho Job khởi tạo đã t�
 
 ### Đóng gói và cập nhật riêng collector
 
-CronJob dùng `airtraffic-states:outbox-v2`. Job khởi tạo bucket vẫn dùng
+CronJob dùng `airtraffic-states:world-v1`. Job khởi tạo bucket vẫn dùng
 `airtraffic-states:local`. Cả hai tag được tạo từ cùng Dockerfile khi chạy
 `make runtime-build`. Chỉ cần build collector khi sửa mã thu thập.
 
 ```bash
 make collector-test
 mkdir -p artifacts/images
-docker save airtraffic-states:outbox-v2 | gzip > artifacts/images/airtraffic-states-outbox-v2.tar.gz
-(cd artifacts/images && sha256sum airtraffic-states-outbox-v2.tar.gz > airtraffic-states-outbox-v2.tar.gz.sha256)
+docker save airtraffic-states:world-v1 | gzip > artifacts/images/airtraffic-states-world-v1.tar.gz
+(cd artifacts/images && sha256sum airtraffic-states-world-v1.tar.gz > airtraffic-states-world-v1.tar.gz.sha256)
 ```
 
 Chuyển file nén và file SHA-256 đến worker có nhãn `airtraffic.io/pool=compute`.
 Trong thư mục chứa hai file trên worker, xác minh rồi nạp image vào containerd.
 
 ```bash
-sha256sum -c airtraffic-states-outbox-v2.tar.gz.sha256 &&
-  gzip -dc airtraffic-states-outbox-v2.tar.gz | sudo ctr -n k8s.io images import -
+sha256sum -c airtraffic-states-world-v1.tar.gz.sha256 &&
+  gzip -dc airtraffic-states-world-v1.tar.gz | sudo ctr -n k8s.io images import -
 sudo ctr -n k8s.io images ls | grep airtraffic-states
 ```
 
@@ -54,7 +54,7 @@ CronJob từ máy quản trị để giữ nguyên lịch và trạng thái bậ
 
 ```bash
 export KUBECONFIG="$PWD/deploy/k8s/kubeconfig.yaml"
-kubectl -n airtraffic set image cronjob/collect-opensky-states collector=airtraffic-states:outbox-v2
+kubectl -n airtraffic set image cronjob/collect-opensky-states collector=airtraffic-states:world-v1
 kubectl -n airtraffic get jobs --sort-by=.metadata.creationTimestamp | tail
 ```
 
@@ -184,7 +184,7 @@ thuộc Airflow:
 | Ranh giới | Cách bảo đảm |
 | --- | --- |
 | Dữ liệu gốc | Tài khoản MinIO `airtraffic-dbt` chỉ đọc `analytics/`, `history/` và `milestone/`, chỉ ghi bucket `airtraffic-marts` |
-| Job Spark | Airflow tạo Job từ khuôn CronJob, không sửa hay xóa. Job kẹt bị `activeDeadlineSeconds` (900 giây) dừng |
+| Job Spark | Airflow tạo Job từ khuôn CronJob, không sửa hay xóa. Job kẹt bị `activeDeadlineSeconds` (2.400 giây) dừng |
 | Kubernetes | Role `airflow-pipeline-runner` trong `airtraffic`: đọc CronJob, Job, Pod, log và tạo Job. Quyền tạo Job cho phép chạy Pod bất kỳ trong namespace, nên chỉ quản trị viên được sửa DAG |
 | Tài nguyên | Namespace `airflow`, đặt trên `data-02`, có giới hạn CPU và RAM |
 
@@ -200,7 +200,7 @@ Image `airtraffic-airflow:local` dựa trên `apache/airflow:3.4.1`, cài dbt tr
 
 | DAG | Lịch | Việc làm |
 | --- | --- | --- |
-| `airtraffic_batch` | Phút 0, 15, 30, 45 | Chạy Spark recent rồi Spark history, chọn run mới nhất có `_SUCCESS`, `dbt build` ghi `airtraffic-marts/runs/<stamp>/`, chỉ chép sang `latest/` khi mọi test đạt |
+| `airtraffic_batch` | Phút 5 mỗi giờ | Chạy Spark recent rồi Spark history, chọn run mới nhất có `_SUCCESS`, `dbt build` ghi `airtraffic-marts/runs/<stamp>/`, chỉ chép sang `latest/` khi mọi test đạt |
 | `airtraffic_daily` | 01:20 giờ Việt Nam | Phân tích đồ thị chuyển ô, PageRank và dự báo cho ngày hôm trước, kiểm tra báo cáo rồi ghi `airtraffic-marts/daily/`. Chạy lại được cho từng ngày |
 | `airtraffic_pipeline_health` | Mỗi 5 phút | Kiểm tra lần thành công gần nhất của bốn CronJob, `/freshnessz` của API, tuổi của marts và của phân tích theo ngày |
 

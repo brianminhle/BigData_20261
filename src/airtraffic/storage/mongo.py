@@ -12,6 +12,8 @@ from airtraffic.config import DENSITY_ROW_LIMIT
 from airtraffic.serving.query import freshest_first, query_view, time_range
 
 DATASETS = ('windows', 'cells', 'movement')
+# The map draws tens of thousands of cells; send only the fields it reads.
+MAP_FIELDS = {'_id': 0, 'scope_id': 1, 'window_start': 1, 'cell_lat_min': 1, 'cell_lon_min': 1, 'distinct_aircraft': 1}
 
 
 def connect_database():
@@ -92,12 +94,15 @@ class ServingStore:
         predicate = {'generation': meta['generation'], 'scope_id': scope,
                      'window_start': {'$gte': start, '$lt': end}}
         for name in ('windows', 'cells'):
-            rows = list(self.db[name].find(predicate, {'_id': 0, 'generation': 0})
+            fields = MAP_FIELDS if name == 'cells' else {'_id': 0, 'generation': 0}
+            rows = list(self.db[name].find(predicate, fields)
                         .sort('window_start', 1).limit(DENSITY_ROW_LIMIT + 1).max_time_ms(5000))
             if len(rows) > DENSITY_ROW_LIMIT:
                 raise ValueError('Query exceeds serving limit')
             meta[name] = rows
         result = query_view(meta, params)
+        # Every returned cell belongs to result['scope'].
+        result['cells'] = [{key: row[key] for key in row if key != 'scope_id'} for row in result['cells']]
         result.update({key: meta[key] for key in ('generation', 'published_at', 'checked_at')})
         result['analytics_run'] = meta.get('analytics_run')
         result['history_run'] = meta.get('history_run')

@@ -2,18 +2,19 @@ const $ = id => document.getElementById(id);
 const svgNS = 'http://www.w3.org/2000/svg';
 const WINDOW = 300;
 // Collector's default OpenSky box (BoundingBox in ingestion/opensky.py); keep the two in step.
-const COLLECTION_BOX = {south: 8, north: 24, west: 98, east: 118};
-// Stable identifiers from processing.states.scope_id_for for the two deployed boxes.
+const COLLECTION_BOX = {south: -90, north: 90, west: -180, east: 180};
+// Stable identifiers from processing.states.scope_id_for for the three deployed boxes.
 const boxes = {
-  '81bee8fd2fa8b21a': COLLECTION_BOX,
-  '66d77bb9d6003db4': {...COLLECTION_BOX, west:102, east:110},
+  '18f1318b1b2cc206': COLLECTION_BOX,
+  '81bee8fd2fa8b21a': {south: 8, north: 24, west: 98, east: 118},
+  '66d77bb9d6003db4': {south: 8, north: 24, west: 102, east: 110},
 };
 const CLASSES = [
   {min: 1, max: 1, label: '1 máy bay', fill: 'var(--t1)'},
-  {min: 2, max: 2, label: '2 máy bay', fill: 'var(--t2)'},
-  {min: 3, max: 4, label: '3–4 máy bay', fill: 'var(--t3)'},
-  {min: 5, max: 6, label: '5–6 máy bay', fill: 'var(--t4)'},
-  {min: 7, max: Infinity, label: '7 máy bay trở lên', fill: 'var(--t5)', dark: true},
+  {min: 2, max: 3, label: '2–3 máy bay', fill: 'var(--t2)'},
+  {min: 4, max: 9, label: '4–9 máy bay', fill: 'var(--t3)'},
+  {min: 10, max: 19, label: '10–19 máy bay', fill: 'var(--t4)'},
+  {min: 20, max: Infinity, label: '20 máy bay trở lên', fill: 'var(--t5)', dark: true},
 ];
 let current;
 let windows = [];
@@ -38,7 +39,7 @@ function renderLegend() {
   const items = CLASSES.map(c => {
     const li = document.createElement('li');
     const sw = document.createElement('span'); sw.style.background = c.fill;
-    li.append(sw, c.label.split(' ')[0] + (c.min === 7 ? '+' : ''));
+    li.append(sw, c.label.split(' ')[0] + (c.max === Infinity ? '+' : ''));
     return li;
   });
   $('legend').replaceChildren(...items);
@@ -46,39 +47,50 @@ function renderLegend() {
 
 // Plate carrée projection shared with the embedded Natural Earth paths.
 const map = $('map');
+// The last value is the smallest zoom that shows the label; places without it need a regional zoom.
 const places = [
-  [105.85,21.03,'Hà Nội'], [108.2,16.06,'Đà Nẵng'], [106.7,10.78,'TP.HCM'],
+  [-74,40.7,'New York',1], [-118.2,34,'Los Angeles',1], [-87.6,41.9,'Chicago',2], [-84.4,33.7,'Atlanta',3],
+  [-99.1,19.4,'Mexico City',2], [-46.6,-23.5,'São Paulo',1], [-0.1,51.5,'London',1], [2.35,48.9,'Paris',4],
+  [8.7,50.1,'Frankfurt',4], [-3.7,40.4,'Madrid',3], [29,41,'Istanbul',2], [55.3,25.3,'Dubai',1],
+  [72.9,19.1,'Mumbai',2], [77.2,28.6,'Delhi',2], [103.8,1.35,'Singapore',1], [116.4,39.9,'Bắc Kinh',2],
+  [121.5,31.2,'Thượng Hải',3], [126.9,37.5,'Seoul',3], [139.7,35.7,'Tokyo',1], [151.2,-33.9,'Sydney',1],
+  [28,-26.2,'Johannesburg',1], [31.2,30,'Cairo',2],
+  [105.85,21.03,'Hà Nội',1], [108.2,16.06,'Đà Nẵng',5], [106.7,10.78,'TP.HCM',3],
   [100.5,13.75,'Bangkok'], [104.93,11.56,'Phnom Penh'], [102.6,17.97,'Viêng Chăn'],
-  [113.26,23.13,'Quảng Châu'], [114.17,22.32,'Hồng Kông'], [96.16,16.84,'Yangon'],
+  [113.26,23.13,'Quảng Châu'], [114.17,22.32,'Hồng Kông',4], [96.16,16.84,'Yangon'],
   [120.98,14.6,'Manila'], [110.35,20.02,'Hải Khẩu'], [109.2,12.24,'Nha Trang'],
   [105.8,10.04,'Cần Thơ'], [98.98,18.79,'Chiang Mai'], [108.32,22.82,'Nam Ninh']
 ];
-const view = {x:0, y:0, zoom:1};
+// Between 85 N and 50 S: almost no traffic is seen outside.
+const HOME = {x:0, y:-1700, zoom:1};
+const view = {...HOME};
 let unit, activeCell, drag;
-function project(lon, lat) { return [(lon-108)*100, (16-lat)*100]; }
+function project(lon, lat) { return [lon*100, -lat*100]; }
+const MAX_ZOOM = 40, REGIONAL_ZOOM = 9;
 function locate(cell) { return project(cell.cell_lon_min+.5, cell.cell_lat_min+.5); }
 function region(c) {
   const x = c.cell_lon_min, y = c.cell_lat_min;
-  return `${y}–${y+1}°B · ${x}–${x+1}°Đ`;
+  const span = (low, positive, negative) => low >= 0 ? `${low}–${low+1}°${positive}` : `${-low-1}–${-low}°${negative}`;
+  return `${span(y,'B','N')} · ${span(x,'Đ','T')}`;
 }
 function camera() {
   const w = map.clientWidth, h = map.clientHeight;
   if (!w || !h) return;
-  unit = Math.max(2200/w, 1830/h)/view.zoom;
+  unit = Math.max(36000/w, 13500/h)/view.zoom;
   const dx = w*unit/2, dy = h*unit/2;
-  view.x = Math.max(-1100, Math.min(1100, view.x));
-  view.y = Math.max(-900, Math.min(900, view.y));
+  view.x = Math.max(-18000, Math.min(18000, view.x));
+  view.y = Math.max(-8000, Math.min(6000, view.y));
   map.setAttribute('viewBox', [view.x-dx, view.y-dy, 2*dx, 2*dy].join(' '));
-  $('plus').disabled = view.zoom >= 6;
+  $('plus').disabled = view.zoom >= MAX_ZOOM;
   $('minus').disabled = view.zoom <= 1;
 }
 function zoom(factor) {
-  view.zoom = Math.max(1, Math.min(6, view.zoom*factor));
+  view.zoom = Math.max(1, Math.min(MAX_ZOOM, view.zoom*factor));
   renderMap();
 }
-$('plus').onclick = () => zoom(1.5);
-$('minus').onclick = () => zoom(1/1.5);
-$('home').onclick = () => { view.x = view.y = 0; zoom(0); };
+$('plus').onclick = () => zoom(2);
+$('minus').onclick = () => zoom(1/2);
+$('home').onclick = () => { Object.assign(view, HOME); renderMap(); };
 map.onpointerdown = e => {
   if (e.button || e.target.closest('.bubble')) return;
   map.setPointerCapture(e.pointerId);
@@ -112,10 +124,13 @@ function renderMap() {
   labels.replaceChildren(); layer.replaceChildren(); ranking.replaceChildren();
   $('map-info').hidden = !cells.length;
   const box = boxes[current?.scope] ?? COLLECTION_BOX;
-  $('bounds').replaceChildren(el('rect',{x:(box.west-108)*100,y:(16-box.north)*100,
-    width:(box.east-box.west)*100,height:(box.north-box.south)*100}));
+  const [boxLeft, boxTop] = project(box.west, box.north);
+  $('bounds').replaceChildren(...(box === COLLECTION_BOX ? [] : [el('rect',{x:boxLeft,y:boxTop,
+    width:(box.east-box.west)*100,height:(box.north-box.south)*100})]));
+  // One degree is 100 units: draw plain cells until a cell is wide enough for a bubble with a number.
+  const bubbles = 100/unit >= 26;
   // Place labels in free space around the actual city coordinates.
-  const obstacles = cells.map(c => {
+  const obstacles = !bubbles ? [] : cells.map(c => {
     const [x,y] = locate(c);
     return [x/unit-12,y/unit-12,x/unit+12,y/unit+12];
   });
@@ -133,8 +148,8 @@ function renderMap() {
       break;
     }
   }
-  for (const city of places.slice(0,view.zoom>1.4 ? places.length : 10)) label(...city);
-  for (const place of [[103,15,'THÁI LAN'],[107,18,'VIỆT NAM'],[102,20,'LÀO'],[115,16,'BIỂN ĐÔNG'],[100,23,'MYANMAR'],[109,24.5,'TRUNG QUỐC']]) label(...place,true);
+  for (const [lon,lat,name,from=REGIONAL_ZOOM] of places) if (view.zoom >= from) label(lon,lat,name);
+  if (view.zoom >= REGIONAL_ZOOM) for (const place of [[103,15,'THÁI LAN'],[107,18,'VIỆT NAM'],[102,20,'LÀO'],[115,16,'BIỂN ĐÔNG'],[100,23,'MYANMAR'],[109,24.5,'TRUNG QUỐC']]) label(...place,true);
   $('map-note').textContent = 'Chưa có dữ liệu theo ô.';
   function pick(c, center=false) {
     activeCell = region(c);
@@ -142,7 +157,7 @@ function renderMap() {
     for (const node of document.querySelectorAll('[data-region]'))
       node.classList.toggle('active',node.dataset.region === activeCell);
     const [x,y] = locate(c);
-    if (center) { view.x=x; view.y=y; camera(); }
+    if (center) { view.x=x; view.y=y; view.zoom=Math.max(view.zoom,16); return renderMap(); }
     $('bounds').querySelector('.selected')?.remove();
     $('bounds').append(el('rect',{x:x-50,y:y-50,width:100,height:100,class:'selected'}));
     $('map-note').textContent = c.distinct_aircraft+' máy bay · '+activeCell;
@@ -150,11 +165,12 @@ function renderMap() {
   cells.forEach((c,index) => {
     const n = c.distinct_aircraft, color = classOf(n).fill;
     const [x,y] = locate(c), r = Math.min(45, (4+2*Math.sqrt(n))*unit);
-    const g = el('g',{class:'bubble',transform:`translate(${x} ${y})`,tabindex:0,role:'button',
+    const g = el('g',{class:'bubble',transform:`translate(${x} ${y})`,tabindex:bubbles ? 0 : -1,role:'button',
       'data-region':region(c),'aria-label':region(c)+' · '+n+' máy bay'});
-    g.append(el('title',{},region(c)+' · '+n+' máy bay'),
-      el('circle',{r:r*1.55,fill:color,opacity:.15}),el('circle',{r,fill:color}));
-    if (r/unit >= 9) g.append(el('text',{'font-size':11*unit,y:4*unit,'text-anchor':'middle'},n));
+    g.append(el('title',{},region(c)+' · '+n+' máy bay'));
+    if (bubbles) g.append(el('circle',{r:r*1.55,fill:color,opacity:.15}),el('circle',{r,fill:color}));
+    else g.append(el('rect',{x:-50,y:-50,width:100,height:100,fill:color}));
+    if (bubbles && r/unit >= 9) g.append(el('text',{'font-size':11*unit,y:4*unit,'text-anchor':'middle'},n));
     g.onclick = g.onfocus = g.onmouseenter = () => pick(c);
     g.onkeydown = e => { if (e.key==='Enter') pick(c,true); };
     layer.append(g);
@@ -429,7 +445,7 @@ async function load() {
     if (ticket !== request) return;
     const previousGeneration = current?.generation;
     const keepWindow = Number($('window').value);
-    if (current?.scope !== result.scope) { view.x = view.y = 0; view.zoom = 1; activeCell = null; }
+    if (current?.scope !== result.scope) { Object.assign(view, HOME); activeCell = null; }
     const follow = keepWindow === windows[0] || current?.scope !== result.scope;
     if (inspectTime === current?.windows.at(-1)?.window_start) inspectTime = undefined;
     if (previousGeneration && previousGeneration === result.generation &&
@@ -444,7 +460,7 @@ async function load() {
     if (previousGeneration && previousGeneration !== current.generation) clearMovement();
     $('scope').replaceChildren(...current.scopes.map((scope, i) => {
       const box = boxes[scope];
-      return new Option(box ? `Vùng ${box.west}–${box.east}°Đ` : `Vùng quan sát ${i + 1}`, scope);
+      return new Option(box === COLLECTION_BOX ? 'Toàn thế giới' : box ? `Vùng ${box.west}–${box.east}°Đ` : `Vùng quan sát ${i + 1}`, scope);
     }));
     $('scope').value = current.scope;
     windows = [...new Set(current.cells.map(r => r.window_start))].sort((a, b) => b - a);

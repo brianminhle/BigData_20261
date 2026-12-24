@@ -20,6 +20,8 @@ spec:
       - args:
         - --master
         - local[2]
+        - --driver-memory
+        - 1536m
         - --conf
         - spark.jars.ivy=/tmp/ivy
         - --conf
@@ -55,12 +57,12 @@ spec:
             name: airtraffic-states
         - configMapRef:
             name: airtraffic-serving
-        image: airtraffic-state-stream:local
+        image: airtraffic-state-stream:world-v1
         name: publisher
         resources:
           limits:
             cpu: "2"
-            memory: 2Gi
+            memory: 3Gi
           requests:
             cpu: "1"
             memory: 1Gi

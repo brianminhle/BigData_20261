@@ -32,6 +32,10 @@ def parse_args(argv=None):
         parser.error(str(error))
 
 
+ANALYZED_COLUMNS = ('scope_id', 'icao24', 'observation_id', 'snapshot_time', 'time_position', 'latitude',
+                    'longitude', 'baro_altitude', 'has_position', 'quality_flags')
+
+
 def run_analytics(spark, args):
     from pyspark import StorageLevel
     from pyspark.sql import functions as F
@@ -50,6 +54,7 @@ def run_analytics(spark, args):
     write_text(spark, output + '/run-config.json', json.dumps(vars(args), sort_keys=True))
     silver = (read_since(spark, root + '/silver', SILVER_SCHEMA, args.start)
               .where((F.col('snapshot_time') >= args.start) & (F.col('snapshot_time') < args.end))
+              .select(*ANALYZED_COLUMNS)  # The cache holds a day of the world; leave out unused fields.
               .persist(StorageLevel.MEMORY_AND_DISK))
     segments = None
     try:
@@ -97,6 +102,7 @@ def parse_recent_args(argv=None):
     parser.add_argument('--hours', type=int, choices=range(1, 169), default=24)
     parser.add_argument('--interval-seconds', type=int, default=0, help='0 runs once')
     parser.add_argument('--keep-runs', type=int, default=4, help='Completed recent runs to keep')
+    parser.add_argument('--shuffle-partitions', type=int, default=16)
     parser.add_argument('--insecure', action='store_true')
     options = parser.parse_args(argv)
     if options.keep_runs < 1:
@@ -134,7 +140,7 @@ def run_recent(options):
     stop = Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
-    with lake_session('airtraffic-recent-analytics', options.insecure) as spark:
+    with lake_session('airtraffic-recent-analytics', options.insecure, options.shuffle_partitions) as spark:
         previous = None
         while not stop.is_set():
             try:

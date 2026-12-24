@@ -28,10 +28,11 @@ class RateLimited(Exception):
 
 @dataclass(frozen=True)
 class BoundingBox:
-    lamin: float = 8.0
-    lamax: float = 24.0
-    lomin: float = 98.0
-    lomax: float = 118.0
+    """Collection area; the default is the whole world (4 credits, the same as any box above 400 sq deg)."""
+    lamin: float = -90.0
+    lamax: float = 90.0
+    lomin: float = -180.0
+    lomax: float = 180.0
 
     def __post_init__(self):
         for field in ("lamin", "lamax", "lomin", "lomax"):

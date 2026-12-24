@@ -20,7 +20,7 @@ LOGGER = logging.getLogger(__name__)
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap-servers", default=os.getenv("AIRTRAFFIC_KAFKA_BOOTSTRAP_SERVERS", "localhost:19092"))
-    parser.add_argument("--topic", default=os.getenv("AIRTRAFFIC_STATES_TOPIC", "airtraffic.states.opensky.v1"))
+    parser.add_argument("--topic", default=os.getenv("AIRTRAFFIC_STATES_TOPIC", "airtraffic.states.opensky.v2"))
     parser.add_argument("--interval-seconds", type=float, default=120)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--credentials-file", default=os.getenv("AIRTRAFFIC_OPENSKY_CREDENTIALS_FILE"))

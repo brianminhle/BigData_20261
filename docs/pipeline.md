@@ -1,7 +1,8 @@
 # Pipeline OpenSky
 
 Pipeline theo dõi mật độ máy bay, chuyển động quan sát được và chất lượng bản ghi
-trong vùng mặc định 8–24°N, 98–118°E. Xem [triển khai Kubernetes](../deploy/k8s/README.md).
+trên toàn thế giới, từ 17:52 ngày 24/12/2026 (giờ Việt Nam). Trước đó vùng thu thập là
+8–24°N, 98–118°E, xem [quá trình mở rộng](#quá-trình-mở-rộng-vùng-thu-thập). Xem [triển khai Kubernetes](../deploy/k8s/README.md).
 
 Sơ đồ chỉnh sửa được gồm luồng dữ liệu và bố trí bốn node của `airtraffic-lab`.
 [Mở sơ đồ draw.io](airtraffic-architecture.drawio).
@@ -46,12 +47,12 @@ ngắn (thu thập, kiểm tra độ mới), nên dữ liệu vẫn vào hệ th
 | --- | --- | --- |
 | Thu thập OpenSky | `collect-opensky-states` | CronJob mỗi 2 phút |
 | Spark Structured Streaming | `airtraffic-stream` | 1 pod, 2 luồng xử lý Spark |
-| Spark Batch | `airtraffic-recent-analytics` | Airflow mỗi 15 phút, 1 pod driver điều phối và 2 pod executor chạy tác vụ trên hai worker |
+| Spark Batch | `airtraffic-recent-analytics` | Airflow mỗi giờ, 1 pod driver điều phối và 2 pod executor chạy tác vụ trên hai worker |
 | Lớp lịch sử | `airtraffic-history` | Airflow, ngay sau Spark Batch, Spark `local[2]` |
 | Công bố kết quả | `airtraffic-publisher` | 1 pod, 2 luồng xử lý Spark |
 | API và dashboard | `airtraffic-api` | 1 pod phục vụ API và giao diện web |
 | Kiểm tra độ mới | `airtraffic-freshness` | CronJob mỗi 5 phút, gọi `/freshnessz` |
-| Điều phối batch và dbt marts | DAG `airtraffic_batch` | Airflow, phút 0, 15, 30, 45, namespace `airflow` |
+| Điều phối batch và dbt marts | DAG `airtraffic_batch` | Airflow, phút 5 mỗi giờ, namespace `airflow` |
 | Phân tích theo ngày | DAG `airtraffic_daily` | Airflow, 01:20 mỗi ngày giờ Việt Nam |
 | Theo dõi pipeline | DAG `airtraffic_pipeline_health` | Airflow, mỗi 5 phút, chỉ đọc |
 
@@ -68,11 +69,11 @@ sau khi toàn bộ bản ghi của snapshot đã được Kafka ACK.
 
 | Thành phần | Tên hoặc đường dẫn |
 | --- | --- |
-| Topic | `airtraffic.states.opensky.v1` |
+| Topic | `airtraffic.states.opensky.v2` |
 | Bucket | `airtraffic-states` |
-| Snapshot | `snapshots/opensky/<sha256>.json` |
+| Snapshot | `snapshots/world/<sha256>.json` |
 | Receipt | `published/<hash-topic>/<sha256>.json` |
-| Luồng Parquet | `s3a://airtraffic-states/stream-v2` |
+| Luồng Parquet | `s3a://airtraffic-states/stream-v3` |
 | Kết quả batch | `s3a://airtraffic-states/analytics` |
 
 Tác vụ thu thập gửi lại snapshot chưa có receipt khi khởi động và trước lần gọi API
@@ -86,6 +87,18 @@ Consumer dedup theo `observation_id`. ID gắn với thời điểm snapshot, v�
 dung hàng nguồn. Hai snapshot khác thời điểm có thể ghi nhận cùng vị trí. Receipt
 phân biệt topic nhưng không phân biệt Kafka cluster. Khi replay sang cluster mới,
 dùng bucket hoặc topic khác. Chạy một tác vụ thu thập cho mỗi bucket.
+
+### Quá trình mở rộng vùng thu thập
+
+| Từ | Vùng | Bản ghi mỗi snapshot | Credit mỗi lần gọi |
+| --- | --- | ---: | ---: |
+| 30/11/2026 | 8–24°N, 102–110°E | 8,2 | 3 |
+| 20/12/2026, 22:51 | 8–24°N, 98–118°E | khoảng 184 | 3 |
+| 24/12/2026, 17:52 | Toàn thế giới | 6.632 ở lượt đầu | 4 |
+
+Với chu kỳ 2 phút, toàn thế giới dùng 2.880 trong 4.000 credit mỗi ngày. Mỗi vùng có thư mục
+snapshot, topic và thư mục stream riêng, nên vùng mới không phát lại kho của vùng cũ. Số liệu
+của hai vùng không cộng hay so trực tiếp với nhau.
 
 Lịch định kỳ dùng OAuth. Khi Kafka hoặc backlog lỗi, tác vụ thu thập tạm ngừng gọi API.
 Pipeline chưa tự bù các snapshot đã bỏ lỡ. Tham khảo
@@ -114,7 +127,7 @@ vì một ICAO có thể xuất hiện ở nhiều ô.
 
 ## Spark Batch
 
-Airflow chạy `jobs/batch.py recent` mỗi 15 phút, phân tích 24 giờ tính theo snapshot mới nhất. Driver
+Airflow chạy `jobs/batch.py recent` mỗi giờ, phân tích 24 giờ tính theo snapshot mới nhất. Driver
 Spark tạo hai executor pod. Chế độ phân tích khoảng riêng dùng
 `src/airtraffic/jobs/batch.py` với `--start`, `--end` và `--output`.
 Mốc thời gian là Unix UTC, căn theo 300 giây, khoảng `[start,end)`. Mỗi run ghi
@@ -174,7 +187,8 @@ Khi công bố, cửa sổ nằm trong `coverage` lấy số liệu từ lớp l
 Tác vụ Công bố kết quả đọc Silver/Gold đã commit, run lịch sử và run batch hoàn tất gần nhất. Mỗi lần
 công bố ghi đủ dữ liệu của generation mới rồi cập nhật `publications/active`.
 Nếu lỗi trước bước cập nhật, API tiếp tục phục vụ generation cũ. Mỗi database
-có một tác vụ công bố. Bảng chuyển động giữ 20.000 dòng mới nhất. Bảng mật độ vượt 100.000 dòng làm publication thất bại và giữ bản trước.
+có một tác vụ công bố. Bảng chuyển động giữ 60.000 dòng mới nhất. Biểu đồ toàn vùng giữ 24 giờ, còn bản đồ
+giữ 2 giờ gần nhất vì mỗi cửa sổ có khoảng 2.300 ô. Bảng mật độ vượt 120.000 dòng làm publication thất bại và giữ bản trước.
 
 Dashboard làm mới overview mỗi 30 giây. API dùng tài khoản MongoDB chỉ đọc.
 
@@ -212,7 +226,7 @@ snapshot có cho cùng số máy bay trên từng ô và cửa sổ hay không.
 
 Airflow 3 chạy trong namespace `airflow` với LocalExecutor (xem
 [triển khai](../deploy/k8s/README.md#airflow-và-dbt)). DAG
-`airtraffic_batch` chạy mỗi 15 phút và điều phối toàn bộ tầng batch:
+`airtraffic_batch` chạy mỗi giờ và điều phối toàn bộ tầng batch:
 
 ```mermaid
 flowchart LR
@@ -226,7 +240,7 @@ flowchart LR
    chiếm RAM của node compute. Lớp lịch sử đọc thẳng snapshot nên vẫn chạy khi
    `spark_recent` lỗi, nhưng dbt chỉ chạy khi cả hai thành công.
 2. `resolve_runs` chọn run hoàn tất mới nhất của mỗi loại. Task thất bại khi run cũ
-   hơn 2 giờ, bỏ qua khi marts đã dựng từ đúng các run này.
+   hơn 3 giờ, bỏ qua khi marts đã dựng từ đúng các run này.
 3. `dbt_build` chạy seed, model và 41 test, ghi vào `runs/<stamp>/` kèm `run_results.json`.
 4. `publish` chép sang `latest/` và ghi `latest/_RUN.json` khi build đạt. Lần build lỗi
    để lại `runs/<stamp>/` làm bằng chứng, `latest/` giữ bản trước. Giữ 24 lần build gần nhất.

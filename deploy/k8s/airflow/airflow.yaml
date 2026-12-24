@@ -65,7 +65,7 @@ spec:
       initContainers:
       # Tạo hoặc nâng cấp schema; chạy lại mỗi lần Pod khởi động không đổi dữ liệu đã có.
       - name: db-migrate
-        image: airtraffic-airflow:local
+        image: airtraffic-airflow:world-v1
         imagePullPolicy: IfNotPresent
         # Simple auth manager mở file mật khẩu ở chế độ a+, nên chép từ Secret sang emptyDir ghi được.
         command: [bash, -c, 'install -m 600 /opt/airflow/auth-secret/passwords.json /opt/airflow/auth/passwords.json && until airflow db check; do sleep 5; done; airflow db migrate && airflow pools set spark_batch 1 "Mỗi lúc một ứng dụng Spark batch"']
@@ -95,7 +95,7 @@ spec:
           readOnly: true
       containers:
       - name: api-server
-        image: airtraffic-airflow:local
+        image: airtraffic-airflow:world-v1
         imagePullPolicy: IfNotPresent
         args: [api-server, --port, "8080", --workers, "1"]
         envFrom: *env
@@ -131,7 +131,7 @@ spec:
         - name: auth
           mountPath: /opt/airflow/auth
       - name: scheduler
-        image: airtraffic-airflow:local
+        image: airtraffic-airflow:world-v1
         imagePullPolicy: IfNotPresent
         args: [scheduler]
         envFrom: *env
@@ -157,7 +157,7 @@ spec:
         securityContext: *container-security
         volumeMounts: *mounts
       - name: dag-processor
-        image: airtraffic-airflow:local
+        image: airtraffic-airflow:world-v1
         imagePullPolicy: IfNotPresent
         args: [dag-processor]
         envFrom: *env

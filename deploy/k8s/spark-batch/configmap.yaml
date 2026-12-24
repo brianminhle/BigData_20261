@@ -44,14 +44,14 @@ data:
       volumes:
         - name: spark-local-dir-1
           emptyDir:
-            sizeLimit: 2Gi
+            sizeLimit: 6Gi
   spark.properties: |
     spark.master k8s://https://kubernetes.default.svc:443
     spark.submit.deployMode client
     spark.kubernetes.namespace airtraffic
     spark.kubernetes.authenticate.caCertFile /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
     spark.kubernetes.authenticate.oauthTokenFile /var/run/secrets/kubernetes.io/serviceaccount/token
-    spark.kubernetes.container.image airtraffic-state-stream:local
+    spark.kubernetes.container.image airtraffic-state-stream:world-v1
     spark.kubernetes.container.image.pullPolicy IfNotPresent
     spark.kubernetes.executor.podTemplateFile /etc/spark-batch/executor.yaml
     spark.kubernetes.executor.podTemplateContainerName executor

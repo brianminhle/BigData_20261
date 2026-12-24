@@ -41,7 +41,7 @@ class OutboxTests(unittest.TestCase):
     def setUp(self):
         self.objects = MemoryObjects()
         self.store = SnapshotStore(self.objects, "states")
-        self.box = BoundingBox()
+        self.box = BoundingBox(8, 24, 98, 118)
         self.row = ["abc123", None, "Vietnam", 100, 110, 105, 20, 10000,
                     False, 100, 90, 0, None, None, None, False, 0]
         self.snapshot = {"time": 120, "states": [self.row]}
@@ -131,6 +131,10 @@ class OutboxTests(unittest.TestCase):
             self.collect()
         self.producer.send.assert_not_called()
         self.assertEqual(len(list(self.store.pending(self.topic))), 1)
+
+    def test_new_area_does_not_replay_the_old_archive(self):
+        SnapshotStore(self.objects, "states", "snapshots/opensky/").save(self.snapshot, self.box, 100)
+        self.assertEqual(list(self.store.pending("new.topic")), [])
 
     def test_new_topic_can_replay_existing_snapshots(self):
         self.collect()

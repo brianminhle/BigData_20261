@@ -19,7 +19,7 @@ OUTSIDE = ["def456", "DEF456", "Laos", 100, 110, 97.0, 20.1,
 
 
 def write_snapshot(directory, snapshot_time):
-    source = {"bounding_box": asdict(BoundingBox()), "response": {"time": snapshot_time, "states": [INSIDE, OUTSIDE]}}
+    source = {"bounding_box": asdict(BoundingBox(8, 24, 98, 118)), "response": {"time": snapshot_time, "states": [INSIDE, OUTSIDE]}}
     digest = hashlib.sha256(encode(source)).hexdigest()
     document = {"schema_version": 1, "source_sha256": digest, "collected_at": snapshot_time + 1.0, **source}
     (directory / f"{digest}.json").write_bytes(encode(document))
@@ -54,6 +54,11 @@ try:
         cells = [(row.window_start, row.cell_lat_min, row.cell_lon_min, row.distinct_aircraft)
                  for row in history.cells.orderBy('window_start').collect()]
         assert cells == [(300, 20, 105, 1), (600, 20, 105, 1)], cells
+
+        # Snapshots written long before the requested period are not opened.
+        for path in archive.iterdir():
+            os.utime(path, (1000, 1000))
+        assert not run_history(spark, str(archive), str(Path(workspace) / 'too-old'), 24)
 
         scope = coverage[0]['scope_id']
         stream = spark.createDataFrame([(scope, 300, 99), (scope, 900, 7)],

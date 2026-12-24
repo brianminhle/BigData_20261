@@ -36,7 +36,7 @@ def main():
     producer = create_producer('kafka:9092')
     try:
         events = []
-        for item in store.client.list_objects(store.bucket, prefix='snapshots/opensky/', recursive=True):
+        for item in store.client.list_objects(store.bucket, prefix=store.prefix, recursive=True):
             document = store.load_verified(item.object_name)
             for event in state_events(document['response'], BoundingBox(**document['bounding_box']), document['collected_at']):
                 event['source_object'] = dict(bucket=store.bucket, key=item.object_name, sha256=document['source_sha256'])

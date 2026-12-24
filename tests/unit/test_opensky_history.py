@@ -23,7 +23,7 @@ OUTSIDE = ["def456", "DEF456", "Myanmar", 100, 110, 96.0, 20.1,
            11000.0, False, 180.0, 90.0, 0.0, None, None, None, False, 0]
 
 
-def archived(response, box=BoundingBox()):
+def archived(response, box=BoundingBox(8, 24, 98, 118)):
     source = {"bounding_box": asdict(box), "response": response}
     digest = hashlib.sha256(encode(source)).hexdigest()
     document = {"schema_version": 1, "source_sha256": digest, "collected_at": 125.5, **source}
@@ -39,15 +39,16 @@ class HistoryDecodeTests(unittest.TestCase):
                 validate_snapshot(bad)
 
     def test_scope_id_is_stable(self):
-        scope = scope_id_for(BoundingBox())
-        self.assertEqual(scope, scope_id_for(BoundingBox(8, 24, 98, 118)))
+        scope = scope_id_for(BoundingBox(8, 24, 98, 118))
+        self.assertEqual(scope, "81bee8fd2fa8b21a")  # app.js names the deployed boxes by these ids
+        self.assertEqual(scope_id_for(BoundingBox()), "18f1318b1b2cc206")
         self.assertRegex(scope, r"^[0-9a-f]{16}$")
-        self.assertNotEqual(scope, scope_id_for(BoundingBox(lamin=9)))
+        self.assertNotEqual(scope, scope_id_for(BoundingBox(9, 24, 98, 118)))
 
     def test_decode_marks_rows_outside_scope(self):
         path, content = archived({"time": 120, "states": [INSIDE, OUTSIDE]})
         scope, snapshot_time, rows = decode_snapshot(path, content)
-        self.assertEqual((scope, snapshot_time), (scope_id_for(BoundingBox()), 120))
+        self.assertEqual((scope, snapshot_time), (scope_id_for(BoundingBox(8, 24, 98, 118)), 120))
         inside = {row["icao24"]: row["inside_scope"] for row in map(json.loads, rows)}
         self.assertEqual(inside, {"abc123": True, "def456": False})
 
@@ -77,7 +78,7 @@ class MemoryStore:
 
 class TransferTests(unittest.TestCase):
     def document(self, **changes):
-        return {"response": {"time": 120, "states": [INSIDE]}, "bounding_box": asdict(BoundingBox()),
+        return {"response": {"time": 120, "states": [INSIDE]}, "bounding_box": asdict(BoundingBox(8, 24, 98, 118)),
                 "collected_at": 125.5, **changes}
 
     def test_archive_stores_verified_snapshot(self):
