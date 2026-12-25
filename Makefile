@@ -1,6 +1,6 @@
 .PHONY: collector-build collector-test runtime-build test test-unit test-lab dashboard-serve dashboard-static
 
-IMAGE := airtraffic-state-stream:world-v2
+IMAGE := airtraffic-state-stream:world-v3
 COLLECTOR_IMAGE := airtraffic-states:world-v1
 TEST_RUN := docker run --rm -v "$(CURDIR)/tests:/app/tests:ro" -w /tmp
 

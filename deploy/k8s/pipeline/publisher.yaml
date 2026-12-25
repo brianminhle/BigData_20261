@@ -57,7 +57,7 @@ spec:
             name: airtraffic-states
         - configMapRef:
             name: airtraffic-serving
-        image: airtraffic-state-stream:world-v1
+        image: airtraffic-state-stream:world-v3
         name: publisher
         resources:
           limits:

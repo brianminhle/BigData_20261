@@ -47,6 +47,19 @@ def uncovered(frame, coverage, timestamp):
     return frame
 
 
+def stream_start(coverage, scopes, start):
+    """Return the time from which stream files must be read for a view that begins at `start`.
+
+    Where a closed batch interval covers `start`, the batch replaces every stream row up to its end.
+    Files written before that end hold only such rows, and opening them took most of a publication:
+    a day of streaming is about 6,000 small files. A scope without such an interval needs them all.
+    """
+    ends = [max((row['end'] for row in coverage
+                 if row['scope_id'] == scope and row['start'] <= start < row['end']), default=start)
+            for scope in scopes]
+    return min(ends, default=start)
+
+
 def view_start(latest, hours):
     return (latest - hours * 3600) // WINDOW_SECONDS * WINDOW_SECONDS
 
@@ -148,6 +161,10 @@ def serving_view(spark, root, analytics_prefix, hours, history_prefix=None):
 
     latest = latest_snapshot(lambda since: stream('silver', SILVER_SCHEMA, since))
     start = view_start(latest, hours) if latest is not None else None
+    if history is not None and start is not None:
+        # The newest files name the scope of the stream; the batch may cover other scopes.
+        scopes = [row['scope_id'] for row in stream('silver', SILVER_SCHEMA, latest).select('scope_id').distinct().collect()]
+        start = stream_start(history.coverage.collect(), scopes, start)
     view = build_view(stream('silver', SILVER_SCHEMA, start), stream('gold', GOLD_SCHEMA, start),
                       hours, history=history, latest=latest)
     view['history_run'] = history_run
