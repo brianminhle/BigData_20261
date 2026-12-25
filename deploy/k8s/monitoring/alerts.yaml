@@ -49,6 +49,7 @@ groups:
           (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob="collect-opensky-states"}) > 600
           or (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob=~"airtraffic-history|airtraffic-recent-analytics"}) > 9000
           or (time() - kube_cronjob_status_last_successful_time{namespace="airtraffic", cronjob="airtraffic-freshness"}) > 900
+          or (time() - kube_cronjob_status_last_successful_time{namespace="airflow", cronjob="airtraffic-marts-freshness"}) > 7200
         labels: {severity: critical}
         annotations:
           summary: "CronJob {{ $labels.cronjob }} has not succeeded for {{ $value | humanizeDuration }}"
@@ -60,6 +61,15 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "Spark batch Job {{ $labels.job_name }} failed"
+      # Covers every step of airtraffic_batch, also dbt and publish, which run inside Airflow
+      # and leave no failed Kubernetes Job. A run publishes about 7 min after its start each hour.
+      - alert: MartsStale
+        expr: |
+          kube_job_status_failed{namespace="airflow", job_name=~"airtraffic-marts-freshness-.*"} > 0
+          and on (job_name) (time() - kube_job_status_start_time{namespace="airflow"}) < 900
+        labels: {severity: warning}
+        annotations:
+          summary: "The dbt marts were last published more than 80 min ago: check the DAG airtraffic_batch"
       # The freshness Job fails when the newest snapshot on the dashboard is older than 15 min.
       - alert: DashboardDataStale
         expr: |

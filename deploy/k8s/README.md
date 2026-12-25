@@ -171,7 +171,8 @@ Dashboard `Airtraffic cluster` có đĩa, RAM và CPU theo node, RAM và CPU the
 thời gian từ lần chạy thành công gần nhất của từng CronJob, số lần restart và
 cảnh báo đang bật. Các rule trong `alerts.yaml`: đĩa gốc trên 80%, RAM node trên 90%,
 target không scrape được, pod restart hơn 2 lần trong 30 phút, pod kẹt Pending,
-CronJob quá khoảng ba chu kỳ không thành công và Job freshness thất bại.
+CronJob quá khoảng ba chu kỳ không thành công, đĩa gốc sẽ quá 85% trong 3 ngày, Job Spark batch
+thất bại, marts công bố quá 80 phút trước và Job freshness thất bại.
 Chưa có Alertmanager nên cảnh báo chỉ hiện trên Prometheus và Grafana.
 
 ## Airflow và dbt
@@ -194,9 +195,12 @@ thuộc Airflow:
 | `rbac.yaml` | ServiceAccount `airflow` và Role đọc, tạo Job trong `airtraffic` |
 | `postgres.yaml` | Postgres 17 cho metadata, PV local 5 GiB tại `/srv/airtraffic/airflow-postgres` trên `data-02` |
 | `airflow.yaml` | Một Pod gồm `api-server`, `scheduler` (LocalExecutor) và `dag-processor` |
+| `marts-freshness.yaml` | CronJob mỗi 10 phút, thất bại khi marts công bố quá 80 phút trước để Prometheus báo `MartsStale` |
 
-Image `airtraffic-airflow:local` dựa trên `apache/airflow:3.4.1`, cài dbt trong venv
-`/opt/dbt` và chứa sẵn `dbt/` cùng `airflow/dags/`.
+Image `airtraffic-airflow:world-v2` dựa trên `apache/airflow:3.4.1`, cài dbt trong venv
+`/opt/dbt` và chứa sẵn `dbt/` cùng `airflow/dags/`. dbt chạy trong container `scheduler` (giới hạn
+1536 MiB), nên `dbt/profiles.yml` đặt `memory_limit` 400 MB cho DuckDB. Phần vượt được ghi tạm ra đĩa.
+Đổi mức này bằng biến `DBT_DUCKDB_MEMORY_LIMIT`.
 
 | DAG | Lịch | Việc làm |
 | --- | --- | --- |
@@ -226,7 +230,7 @@ ssh airtraffic@10.77.10.23 'sudo install -d -m 700 -o 70 -g 70 /srv/airtraffic/a
 
 # Build và nạp image vào containerd trên data-02.
 make airflow-test
-docker save airtraffic-airflow:local | gzip -1 | ssh airtraffic@10.77.10.23 'gzip -dc | sudo ctr -n k8s.io images import -'
+docker save airtraffic-airflow:world-v2 | gzip -1 | ssh airtraffic@10.77.10.23 'gzip -dc | sudo ctr -n k8s.io images import -'
 
 kubectl -n airtraffic create secret generic airtraffic-dbt-credentials --from-env-file=deploy/k8s/local/dbt-credentials.env
 kubectl apply -f deploy/k8s/airflow/namespace.yaml

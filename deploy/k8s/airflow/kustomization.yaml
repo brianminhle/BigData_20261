@@ -9,3 +9,4 @@ resources:
   - rbac.yaml
   - postgres.yaml
   - airflow.yaml
+  - marts-freshness.yaml

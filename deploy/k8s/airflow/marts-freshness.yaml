@@ -1,0 +1,52 @@
+# Thất bại khi marts công bố quá 80 phút trước. Prometheus báo MartsStale từ Job thất bại này,
+# vì dbt chạy trong Airflow nên lỗi của nó không để lại Job nào trên Kubernetes.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: airtraffic-marts-freshness
+  namespace: airflow
+spec:
+  schedule: '*/10 * * * *'
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 90
+      backoffLimit: 0
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: airtraffic-worker-data-02
+          securityContext:
+            runAsUser: 50000
+            runAsGroup: 0
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: check
+            image: airtraffic-airflow:world-v2
+            imagePullPolicy: IfNotPresent
+            command: [python, /opt/airflow/dbt/scripts/check_marts.py, --max-age-seconds, "4800"]
+            env:
+            - name: DBT_S3_ENDPOINT
+              value: minio.airtraffic.svc.cluster.local:9000
+            envFrom:
+            - secretRef:
+                name: airtraffic-dbt-credentials
+            resources:
+              limits:
+                cpu: 300m
+                memory: 192Mi
+              requests:
+                cpu: 20m
+                memory: 64Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: [ALL]
+              readOnlyRootFilesystem: true

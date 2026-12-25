@@ -12,6 +12,9 @@ airtraffic:
         - parquet
       settings:
         extension_directory: "{{ env_var('DBT_DUCKDB_EXTENSIONS', '.duckdb_extensions') }}"
+        # DuckDB mặc định lấy 80% giới hạn của container và không trừ phần Airflow scheduler đang dùng,
+        # nên bị kernel tắt trước khi kịp ghi tạm ra đĩa. Vượt mức này thì ghi tạm cạnh file DuckDB.
+        memory_limit: "{{ env_var('DBT_DUCKDB_MEMORY_LIMIT', '400MB') }}"
       # Cục bộ: ghi mart ra target/ (dbt luôn tạo thư mục này). Airflow đặt s3://airtraffic-marts/runs/<run>.
       external_root: "{{ env_var('DBT_EXTERNAL_ROOT', 'target') }}"
       secrets:
